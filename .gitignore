@@ -30,6 +30,7 @@ spreadtrum_flash_ilya/
 spreadtrum_flash_pr46/
 fpdoom/
 fpdoom-release/
+fpdoom-workdir/
 
 # --- build output and caches ---
 loader/t117_fdl/obj*/
