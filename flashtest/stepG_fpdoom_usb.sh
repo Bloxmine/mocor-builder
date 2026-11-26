@@ -11,11 +11,14 @@
 set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${1:-retris}"
+# Display settings for the Nokia 235 4G: same ST7789P3 panel family as the Nokia 3210 4G in fpdoom's list
+# (id 0x8888b6, "--spi_mode 1 --bl_extra rgbw=0x14"). Override with: FPARGS="..." ./stepG_fpdoom_usb.sh
+read -r -a HW <<< "${FPARGS:---spi_mode 1 --bl_extra rgbw=0x14}"
 case "$APP" in
-  doom)   BIN=fpdoom.bin;  ARGS=(--bright 50 --rotate 3 doom) ;;
-  retris) BIN=retris.bin;  ARGS=(--bright 50 retris) ;;
-  wolf3d) BIN=wolf3d.bin;  ARGS=(--bright 50 --rotate 3 wolf3d) ;;
-  *)      BIN="$APP.bin";  ARGS=(--bright 50 --rotate 3 "$APP") ;;
+  doom)   BIN=fpdoom.bin;  ARGS=("${HW[@]}" --bright 50 --rotate 3 doom) ;;
+  retris) BIN=retris.bin;  ARGS=("${HW[@]}" --bright 50 retris) ;;
+  wolf3d) BIN=wolf3d.bin;  ARGS=("${HW[@]}" --bright 50 --rotate 3 wolf3d) ;;
+  *)      BIN="$APP.bin";  ARGS=("${HW[@]}" --bright 50 --rotate 3 "$APP") ;;
 esac
 FP="$ROOT/fpdoom-release/usb_t117/$BIN"
 SRV="$ROOT/fpdoom/libc_server/libc_server"
@@ -27,7 +30,7 @@ cp -n "$ROOT/research/fphelper/pinmap.bin" "$ROOT/research/fphelper/keymap.bin" 
 echo "=== fpdoom over USB: $APP ==="
 echo "Phone fully off (battery out and back in), USB unplugged. When spd_dump waits: hold * and plug in USB."
 cd "$ROOT/spreadtrum_flash_ilya"
-./spd_dump --verbose 1 --wait 300 fdl "$ROOT/loaders/t117_fdl1.bin" 0x6200 fdl "$FP" 0x801M
+./spd_dump --verbose 0 --wait 300 fdl "$ROOT/loaders/t117_fdl1.bin" 0x6200 fdl "$FP" 0x801M
 echo "program loaded; starting libc_server (keep the cable in; Ctrl+C to stop)"
 cd "$WD"
 "$SRV" -- "${ARGS[@]}"
