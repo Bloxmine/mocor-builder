@@ -490,6 +490,284 @@ The FTL area (NAND `0xfa0000`–`0x19a0000`, blocks 125–204) is managed by Spr
   - MMI user NV (0xca0) = vBlk 30: base block 182 (full), active log block 168.
 - **Writing:** we append exactly like VSM does, one page per item with no erase, using the loader's append mode (`0xf5000000|page`), which refuses non-blank pages.
 
+## Custom OS / custom programs: what the chip and firmware allow (2026-11-26, research)
+
+Answer: **custom programs are already proven** on this phone; a **custom OS is possible but can never make
+calls**, because the cellular stack is inside the signed kernel image and runs on the same core.
+
+### Already done (nothing new needed)
+
+mocor recovery is a freestanding C program, ~1,500 lines, hardware-verified: display, keypad, SD/FAT32,
+NAND read/erase/program, backlight, timer, PMIC/ADI, watchdog reboot. fpdoom and Retris run too. Three
+ways to get code onto the CPU, all tested:
+
+| Route | Writes flash? | How |
+|---|---|---|
+| USB | no | `spd_dump fdl <image> 0x80100000`, exec at +0x200 |
+| SD boot | no | hold `*` `7` `0` at power-on (boot ROM) |
+| Boot-menu key | boot0 + payload once | hold `0` at power-on → blocks 605+ |
+
+Space for a payload: MMIRes blocks 605–636 = **4 MiB**, or chain-load any size from the SD card.
+
+### Address map (measured from the dump)
+
+| Image | Base | Size | ISA |
+|---|---|---|---|
+| boot1 | `0x80100000` (entry +0x200) | 158 KiB | Thumb-2 |
+| ps / kernel | **`0x80a06000`** | 11.9 MiB code, data/heap to ~`0x81c00000` | ARM (`00f09fe5` vector) |
+| MMI app ("user img") | **`0x88000000`** | 11.5 MiB | Thumb-2 |
+
+- Kernel base derived from the known patch site: file `0x1391cc` ↔ `0x80b3efcc`.
+- App base confirmed by pointer-table consistency: 143 runs of ≥8 consecutive Thumb function pointers
+  resolve inside the image against base `0x88000000`, versus 13 against `0x80000000`.
+- The app sits 128 MiB above the kernel, so `0x88000000` is a **virtual** address: the kernel runs an MMU
+  (`MMU_DmaCacheSync`, `pgd_base_addr != DEFAULT_TTB`). Confirmed 2026-11-26 by measuring DRAM at
+  **64 MiB** (`0x80000000`–`0x84000000`), so `0x88000000` is not physical memory at all. Our own
+  payloads run with the MMU off at `0x80100000`.
+
+### The blocker: the protocol stack is in the kernel, on the Cortex-A7
+
+`10_ps_kernel.bin` is not a bare RTOS. It contains the whole GSM/LTE stack, by source path:
+
+```
+PS/stack/nas/emm/src/control/nam/nam.c      PS/stack/nas/plm/src/plm_lte_if.c
+PS/stack/las/rrc/as_ue/src/control/...      PS/stack/las/rrc/.../pal/pal_sci_adx.c
+```
+
+plus ESM/EMM/GMM/RLC/CC handlers, the audio HAL (`audio_dai_vbc.c`, `apm_codec.c`, `_SPRD_CODEC_*`),
+phonebook, BMP decoder — 1,081 distinct `.c` filenames in assert strings.
+
+So **replacing the AP firmware means losing cellular entirely.** Reimplementing an LTE NAS/RRC stack is
+not a realistic goal.
+
+### Other cores (static partitions, from the boot1 table at file `0x24410`)
+
+Record = `{u32 flags, u32 start_block, u32 num_blocks, u32 id}`; flags `0x100` = raw static, `0x001` = FTL.
+
+| Blocks | Size | Content |
+|---|---|---|
+| 4–11 | 1 MiB | id `0x10000002` |
+| 13–20 | 1 MiB | id `0x10000006` |
+| 21–45 | 3.1 MiB | DSP firmware: `V1GGE_Bugid__990513_`, `versionTD1.0001` |
+| 46–107 | 7.75 MiB | second DSP/PHY image |
+| 108–115, 116–123 | 1 + 1 MiB | **Cortex-M4** firmware: `cm4-assert`, `flush_wcn_log` (WCN = BT/FM), `PSEUDO_ATC: AP_SEND_CMD_AT_…` |
+| 124 | 0.12 MiB | `hw_ver00`/`hw_ver02` records |
+
+So the radio PHY is on DSPs and connectivity on a CM4, but the stack that drives them is AP-side.
+
+### Route A — bare-metal OS (no cellular)
+
+RAM budget: **64 MiB** at `0x80000000`–`0x84000000` (measured, see below), of which recovery uses the
+bottom 16 MiB, so ~48 MiB is free.
+
+What you already have: LCD, keypad, NAND, SD/FAT, backlight, timer, ADI/PMIC, reboot.
+What a real OS still needs, all with register knowledge recoverable from the kernel dump:
+
+- **audio** — the highest-value gap. fpdoom's `ums9117/` has **no** audio driver. The kernel has the VBC/codec
+  driver (`audio_dai_vbc.c`, `apm_codec.c`, `_SPRD_CODEC_Open`) to work from.
+- interrupt controller + timer tick (for pre-emption), MMU/caches (currently off, so everything is slow)
+- USB device, camera, RTC, vibrator, charger control, BT/FM via the CM4
+
+Verdict: feasible, and the honest target is a **handheld-computer OS** — games, media, tools, SD-card apps —
+not a phone.
+
+### Route B — keep the signed kernel, replace or extend the MMI app (keeps cellular)
+
+The kernel's app check is already patched open, and an unsigned app boots (the one-letter MMI change).
+So the app slot is ours. The problem is the interface:
+
+- The app is **statically linked** against the kernel at absolute addresses. There is **no import table** —
+  searched for one and every candidate run of "pointers" turns out to be 16-bit data (font/Unicode tables),
+  not a pointer array.
+- `bl` reaches ±16 MiB and the gap is 128 MiB, so every kernel call is indirect through a literal pool.
+  The ABI is therefore a large set of fixed absolute entry points, recoverable only by disassembly.
+- The 1,081 `.c` filenames and assert strings make that tractable (each assert names its function's file),
+  but a full replacement app is a very large job.
+
+Verdict: the only route to a custom OS that can still place a call — and the realistic form is
+**incremental**: patch and hook the stock app, adding code in free space, rather than rewrite it.
+
+### Open / next steps
+
+- ~~**Measure DRAM.**~~ ✅ **done, verified on hardware 2026-11-26: 64 MiB.** mocor recovery v0.4's
+  "Memory test" (aliasing probe from the scratch cell at `0x80200000`, targets doubling from +16 MiB to
+  +256 MiB, each hit confirmed in both directions, data aborts caught by `mem_guarded()` in
+  `recovery/start.S`) reported `aliases at 0x84200000`, i.e. `0x84200000` reads back the cell written at
+  `0x80200000`, so **DRAM is 0x80000000–0x84000000**. That matches the published 64 MB spec, and it
+  settles two things:
+  - the MMI app's `0x88000000` is **confirmed MMU-virtual**, since physical DRAM ends at `0x84000000`;
+  - **Route A's RAM budget is ~48 MiB free.** mocor recovery uses `0x80100000` (image), `0x80400000`
+    (BSS/framebuffer), `0x80800000`/`0x80900000` (buffers) and `0x80e00000`/`0x80f00000` (stacks), all
+    under 16 MiB, leaving `0x81000000`–`0x84000000` untouched.
+  Run over USB (`flashtest/stepR_usb.sh`), so nothing was flashed to measure it.
+- **Audio driver** is the single change that most expands what Route A can be: see the next section,
+  which locates the stock driver and its registers.
+- Confirm whether the CM4 WCN firmware can be loaded and talked to from our own code (gives BT/FM without
+  the AP stack).
+
+## Audio: locating the codec in the kernel (2026-11-26, research, offline)
+
+Audio is the biggest missing driver for anything bare-metal (fpdoom's `ums9117/` has none). This maps
+where the stock driver lives and which registers it touches. **Nothing is written or tested on hardware
+yet; no driver exists.**
+
+### Method: resolve literal pools, don't scan words
+
+Scanning the image's 32-bit words for "peripheral addresses" does not work - ARM and Thumb instruction
+encodings swamp the MMIO range. `0x28010000` appears 24,219 times in the kernel, as `cmp` with cond=CS,
+not as an address. `research/litpool.py` resolves the PC-relative literal pools instead (ARM
+`LDR Rt,[PC,#imm]`, Thumb T1 `0x48xx` and T2 `F8DF/F85F`), which yields the constants the code really
+loads. After that filter the known peripherals appear exactly where they should: `0x20800000` LCDC,
+`0x70b00000` SPI1, `0x402e0000` AON APB, `0x40230000` timer, `0x402a0000` pin control, `0x40600000` ADI.
+
+Only 2,637 of the sites are ARM: **the kernel is overwhelmingly Thumb-2**, and only the vector table and
+early startup are ARM.
+
+### The codec is the PMIC's: SC2720
+
+The firmware names its own source path:
+
+```
+chip_drv/chip_module/audio/codec/sprd/ana/sc2720/sprd_codec_state_v0.c
+```
+
+**SC2720** is the PMIC (same sc27xx family whose ADC is in mainline Linux as the `sc27xx` IIO driver). So
+the analog audio path is inside the PMIC and is reached over **ADI**, the same serial bus
+`recovery/hw.c` already drives for the backlight (`0x406081b8`) and the watchdog (`0x40608040`).
+
+### Audio code blocks (file offsets in `extracted/partitions/10_ps_kernel.bin`)
+
+vaddr = file offset + `0x80a05e00`.
+
+| File offsets | Anchor |
+|---|---|
+| `0x000800`–`0x001400` | `sprd_vbc_switch_arm_ctl` (VBC, the digital side) |
+| `0x01c400`–`0x01d000` | second codec block |
+| `0x02e000`–`0x032000` | `sprd_codec_state_v0.c` (SC2720 analog codec) |
+| `0x253fc6`–`0x2541c4` | `audio_api.c` |
+| `0x2a9ff8` | `audio_nv_arm.c` |
+
+Other audio source names present, not yet located in code: `audio_dai_vbc.c`, `audio_hal.c`,
+`apm_codec.c`, `apm_express.c`, `audio_old_api.c`, `layer1_audio_codec.c`, `audio_nv_dsp.c`.
+
+### Registers these blocks load
+
+123 code sites load an address in `0x406086xx`–`0x40608exx`, i.e. the codec's ADI register window:
+
+| Register | Loaded by | Block |
+|---|---|---|
+| `0x4060804c`, `0x40608050` | x1 each | VBC block |
+| `0x40608700`, `0x40608800`, `0x40608d34` | x1 each | SC2720 codec block |
+| `0x40608a20` | **x13** | second codec block |
+| `0x40608c00` | x5 | both codec blocks |
+| `0x40608c08` | x2 | second codec block (also the watchdog enable path in `hw.c`) |
+| `0x40608e0c` | **x12** | second codec block |
+| `0x40608e24` | **x11** | VBC block |
+| `0x402b1000`, `0x402e1000` | x1 each | clock/APB enables |
+
+The heavily-used ones (`0x40608a20`, `0x40608e0c`, `0x40608e24`) are the likely control/enable
+registers; the single-use ones are probably one-off setup.
+
+### How much is public
+
+Partial, so this is **not** a straight driver port:
+- Mainline Linux has the Spreadtrum *platform* side in `sound/soc/sprd/`: `sprd-pcm-dma.c` (audio DMA,
+  link-list mode) and `sprd-mcdt.c`. Useful for the DMA plumbing.
+- Mainline supports the SC2720 PMIC family, but only its ADC (`sc27xx` IIO), not its audio codec.
+- The SC2720 **codec register map is not in mainline**; it lives in Unisoc vendor Android trees. Either
+  find one, or finish the map from this image.
+
+### The accessor pattern, and the ADI entry points (2026-11-26, `research/codecmap.py`)
+
+The analog-die drivers are built from **tiny read-modify-write stubs, one per bit or field**, each going
+through `adi_phy.c`'s locked accessors:
+
+```
+push {r4,lr}; ldr r4,=<reg>; mov r0,r4; bl ADI_read(reg)
+orr|bic|and r1, r0, #<mask>
+mov r0,r4; pop.w {r4,lr}; b.w ADI_write(reg,val)
+```
+
+- `ADI_read` = **`0x80c82ae4`**, `ADI_write` = **`0x80c82b10`** (reg in r0, value in r1). Both take a
+  lock and assert `ADI_IS_Analogdie_reg(addr)` — `adi_phy.c` lines 102 and 146.
+- So `(register, operation, mask)` comes out mechanically: a stub reaching `ADI_write` SETs, CLEARs or
+  MASKs; one returning after the `and` is a bit TEST.
+
+**Attribution rule (learned the hard way, see the retraction below): a register counts as audio only if
+the code touching it is anchored by an audio source-file or identifier string.** Density of
+`0x40608xxx` accesses is not evidence. Anchored audio regions, by file offset:
+
+| File offsets | Anchor |
+|---|---|
+| `0x000bc8`–`0x000e3c` | `sprd_vbc_switch_arm_ctl` |
+| `0x02e1fa`–`0x02e306` | `_sprd_codec_ap_dc_calibration` |
+| `0x02fbac`–`0x03083a` | `sprd_codec_state_v0.c`, `chip_drv/…/ana/sc2720/sprd_codec_state_v0.c` |
+| `0x0ebb98`–`0x0ec230` | `audio` |
+| `0x253fc6`–`0x254924` | `audio_api.c`, `AUDIO_Get_PhoneInfo` |
+| `0xa79cb0` | `TB_VBC_AFIFO_ERR_INT` |
+
+(Re-derive with `research/litpool.py --anchor 'aud|codec|vbc|apm|dai'`; the NAS `msg_codec` paths and
+`wl1c_gapManager.c` / `dmwggapmanage.c` are false positives of that regex.)
+
+### Audio registers, graded by how far the code is from an anchor
+
+| Register | Operation | Distance from anchor | Confidence |
+|---|---|---|---|
+| `0x40608e24` | CLEAR `0x1f0` | **inside** the VBC anchor | **certain** |
+| `0x40608e24` | SET `0x8000` | +`0x10a` (VBC) | high — same function |
+| `0x40608e24` | TEST `0x200` | +`0x2d8` (VBC) | high |
+| `0x40608c00` | read | +`0x38e` (VBC) **and** +`0xb96` (sc2720) | high — two independent anchors |
+| `0x4060804c` | SET `0x9` | +`0x14c` (VBC) | plausible, same TU |
+| `0x40608700`, `0x40608800`, `0x40608d34` | read | +`0xbe8`…+`0xd86` (sc2720 state) | plausible, same TU |
+
+So `0x40608e24` is the VBC-side control/status register, and `0x40608c00` a status register read from
+both audio paths. Everything else is a candidate, not a finding.
+
+### Retraction: the `0x40608c08` "audio enable" claim was wrong
+
+An earlier version of these notes said `0x40608c08` bits `0x40` and `0x80` are the audio module enables
+and that bring-up starts with `0x40608c08 |= 0xc0`. **That is withdrawn.** Those SETs, and the whole
+`0x40608a20` (11 stubs) and `0x40608e0c` (9 stubs) maps, came from the block at file `0x01c400`, which
+I picked for its register density and labelled "codec-b" without anchoring it. Checking it:
+
+- it references **`diag.c`**, no audio string;
+- its argument is bounds-checked to `6000`–`9700` and clamped to 18 steps — **millivolts**, and one of
+  its helpers (`0x80ddbb3a`) enables an analog block and reads a 9-bit value.
+
+That is a **charger / ADC path, not audio.** No anchored audio code touches `0x40608c08` at all, so
+**which bit enables the audio block is still unknown.**
+
+What survives from that work, because it is independent of the mislabelled block:
+- the accessor pattern and the two ADI entry points above;
+- `0x40608c08` is an analog-die **enable register, only ever SET**, one bit per subsystem — kernel-wide:
+  `0x2` (`0x80be1cf6`), `0x4` **watchdog**, `0x8` (`0x80a3269a`), `0x20` (`0x80c5f40a`), `0x40`
+  (`0x80ddbb3e`, the charger helper), `0x80` (`0x80a2e2d6`), `0x200` (`0x80a2e2c4`, `0x80a2e474`).
+  Bit `0x4` for the watchdog is exactly what `recovery/hw.c`'s hardware-proven `wdg_reset()` sets, which
+  validates the extraction method even though it does not validate the audio attribution.
+
+### Call-graph tooling
+
+Thumb-2 `BL` decoding (334,350 call sites in this image) resolves stub callers, which is how a sequence
+can be read off in order. It found a genuine power-up ordering — `enable`, then read control, then set
+bits — but in the **charger** path, not audio. The same approach applies to the audio stubs once more of
+them are found; the limit right now is that only two audio write stubs are anchored.
+
+### Next steps
+
+1. **Find more anchored audio code.** Only two audio write stubs are anchored so far, which is too few
+   to build from. The unexplored anchored regions are `0x0ebb98`–`0x0ec230`, `0x253fc6`–`0x254924`
+   (`audio_api.c`) and `0x02e1fa`–`0x02e306` (`_sprd_codec_ap_dc_calibration`); walk out to real
+   function boundaries rather than guessing windows.
+2. **Find the audio enable bit** in `0x40608c08`. The candidates not yet attributed are `0x2`, `0x8`,
+   `0x20`, `0x80`, `0x200`. `0x80` and `0x200` are set from around file `0x284c4`, which is worth
+   identifying first.
+3. Work out the VBC side: where the sample FIFO/DMA is, from `sprd_vbc_switch_arm_ctl` (`0x000bc8`),
+   `0x40608e24` and `TB_VBC_AFIFO_ERR_INT` (`0xa79cb0`).
+4. Then a square wave out of the speaker from mocor recovery. ADI reads and writes are already proven,
+   so the risk is confined to writing wrong PMIC values - the one class our flash guards don't cover.
+   **Read and log every register before writing any of them**, and do not write a bit whose owner is
+   unidentified: on this chip the same register block holds the charger and the watchdog.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).

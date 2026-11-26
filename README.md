@@ -24,7 +24,7 @@ Everything is built and previewed on your computer, then written to the phone ov
 | Main menu: hide, reorder, add apps | ✅ tested on hardware, through the phone's own settings (NV) |
 | Running unsigned code | ✅ tested on hardware: the boot ROM accepts a boot0 signed with *your own* key (a type-0 certificate weakness); boot1 and kernel are patched to skip their checks. See NOTES.md, "Boot chain". |
 | Boot menu key | ✅ tested on hardware: hold `0` at power-on to run a payload from flash instead of the phone OS. |
-| mocor recovery | ✅ tested on hardware: a recovery-style boot menu (`recovery/`): reboot, run fpdoom from the SD card, back up the whole flash to the SD card (CRC-checked, same format as the PC dump), restore or install themes from the SD card (resource partition only), phone info, key test. All tested on hardware. |
+| mocor recovery | ✅ tested on hardware: a recovery-style boot menu (`recovery/`): reboot, run fpdoom from the SD card, back up the whole flash to the SD card (CRC-checked, same format as the PC dump), restore or install themes from the SD card (resource partition only), phone info, memory test (DRAM measured: 64 MiB), key test. All tested on hardware. |
 
 ## Theme Studio
 
@@ -118,7 +118,7 @@ The write loader only accepts the resource and app partitions, plus append-only 
 | `tools/` | Container parser and rebuilder (`sres_pack.py`), image codecs (`sprd_abm.py`, `sprd_bmp.py`, `sjpg.py`), font converter (`sfon.py`, `ttf2sfon.py`), NAND ECC (`nand_ecc.py`), NV and menu (`nv_menu.py`), S40 import (`nth_import.py`), extractor, Theme Studio (`webapp/`) |
 | `loader/t117_fdl/` | The custom FDL1, based on ilyakurdyukov's T117 loader and PR #46 (raw SPI-NAND reading). Adds raw read with on-die ECC off, guarded erase/program following the stock driver, append-only NV writes and diagnostics. |
 | `flashtest/` | Step-by-step read, write and restore scripts with read-back verification |
-| `research/` | Scripts behind some findings (BCH, VSM ext checks) |
+| `research/` | Scripts behind some findings (BCH, VSM ext checks, `litpool.py`: literal-pool resolver for locating drivers in the kernel image; `codecmap.py`: recovers the SC2720 codec register/bit map) |
 | `NOTES.md` | The research log: every format and finding, with addresses |
 
 ## Safety
