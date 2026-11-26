@@ -19,7 +19,7 @@ Written 2026-11-25, after the first analysis session. See [NOTES.md](NOTES.md) f
 | Resource container (`sres0001`) | ✅ fully parsed, ✅ byte-exact rebuild with resizing (`sres_pack.py`), ✅ BMP/ABMP/ABMR/sabm (1353/1356 images), ❌ SJPG, ✅ strings, ✅ font (decode, encode, TTF→sfon converter) |
 | Sounds | ✅ 66 in the common module (MIDI/WAV/MP3), extracted and replaceable |
 | App list / menus | ❓ not located yet. Probably in the MMI code image and/or NV config. |
-| Signature chain | ⚠️ secure boot is ON (eFuse measured): boot0→boot1→kernel→MMI app are RSA-verified, and a modified MMI app boot-loops. ✅ MMIRes is not signed; themes are proven on hardware. |
+| Signature chain | ✅ opened on hardware: the boot ROM accepts an own-key type-0 boot0; boot1 and kernel are patched to skip their checks; modified MMI apps boot. |
 
 ## Guiding principles
 
@@ -135,7 +135,7 @@ The kernel contains `TF_Load`/`WFOTA_Load`, which installs `.pac` partitions ("D
 | NV defaults (ringtone slot, volumes, APNs) | ⏳ factory NV image format solved (`{u16 id, u16 len}` records at 0x80000 / 0x1a0000; menu = item 0x2a8). The runtime copy lives in the FTL, and writing it is still out of scope (IMEI, calibration). |
 | Removing apps / menu changes | ✅ hardware-verified through the phone's own NV settings (items 0xca0 + 0x2a8, `tools/nv_menu.py`): hide, reorder, add built-in apps. Theme Studio's Main menu editor. No code is changed (the app code is signed). |
 | Native programs over USB (fpdoom) | ⏳ ready to try on hardware; no flashing needed |
-| App loader + SDK (+ Lua/MicroPython) | ⏳ boot-chain bypass found offline: the boot ROM accepts own-key type-0 boot0 (NOTES.md, "Boot chain"). Hardware test pending (flashtest/stepB*). |
+| App loader + SDK (+ Lua/MicroPython) | ⏳ unblocked: the boot chain is open on hardware (custom boot0 signed with our own key, boot1/kernel checks skipped). Next: a custom boot menu + payload loader. |
 | Java (J2ME) | ✗ no JVM in the firmware; not planned |
 
 ## Suggested order and milestones

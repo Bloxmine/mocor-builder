@@ -342,7 +342,9 @@ The real main menu is defined in the MMI app, not in the resources:
 - **Themes made before this fix:** `tools/migrate_menu_icons.py themes/NAME` copies their legacy-slot icons onto the real ones. This has been done for `demo`, `s40-series40` and `s40-wall-e-into-the-starry-night`. The S40 importer now targets the real icons.
 - **Theme Studio's earlier menu-icon slots (`IMAGE_MAINMENU_ICON_MESSAGE` etc., 48×48) are a legacy Spreadtrum set the phone doesn't use.** The real icons are the 76×76 and 160×160 sets above.
 
-## Boot chain: opening it for unsigned code (research 2026-11-26, not yet tested on hardware)
+## Boot chain: opening it for unsigned code (2026-11-26, **verified on hardware**)
+
+**Hardware result:** test 1 (custom boot0, own key, both copies) booted normally, so the boot ROM accepts a type-0 boot0 signed with our own key. Test 2 (boot1 + kernel patches) booted. Test 3 (the one-letter MMI change that boot-looped under secure boot) **boots**. The chain is open, and unsigned code runs.
 
 **The boot ROM accepts any key for type-0 certificates.**
 - The image check is `0xffff2788` → `0xffff2648`.

@@ -22,7 +22,7 @@ Everything is built and previewed on your computer, then written to the phone ov
 | Importing Nokia Series 40 `.nth` themes | ✅ icons, wallpaper, highlight, status bar, tones |
 | Writing themes to the phone | ✅ tested on hardware |
 | Main menu: hide, reorder, add apps | ✅ tested on hardware, through the phone's own settings (NV) |
-| Changing code (apps, OS) | ❌ the code is RSA-signed and secure boot is on; research is ongoing |
+| Running unsigned code | ✅ tested on hardware: the boot ROM accepts a boot0 signed with *your own* key (a type-0 certificate weakness); boot1 and kernel are patched to skip their checks. See NOTES.md, "Boot chain". |
 
 ## Theme Studio
 
