@@ -19,6 +19,12 @@ blob_table:
 	.org	_start + 0x200
 entry:
 	msr	cpsr_c, #0xd3		@ SVC mode, IRQ/FIQ masked
+	mov	r0, #0
+	mcr	p15, 0, r0, c7, c5, 0	@ invalidate the I-cache
+	mrc	p15, 0, r0, c1, c0, 0
+	orr	r0, r0, #0x1000		@ I-cache on (MMU and D-cache stay off: DMA needs no cache maintenance)
+	mcr	p15, 0, r0, c1, c0, 0
+	isb
 	ldr	sp, =0x80f00000		@ stack in DRAM, far from the image, BSS (0x80400000) and IRAM
 	ldr	r0, =_bss_start
 	ldr	r1, =_bss_end

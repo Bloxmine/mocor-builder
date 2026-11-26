@@ -4,11 +4,8 @@
 #ifndef HW_H
 #define HW_H
 
-typedef unsigned char uint8_t;
-typedef unsigned short uint16_t;
-typedef unsigned int uint32_t;
-typedef int int32_t;
-typedef unsigned int size_t;
+#include <stdint.h>
+#include <stddef.h>
 
 #define MEM4(a) (*(volatile uint32_t *)(a))
 #define MEM2(a) (*(volatile uint16_t *)(a))
@@ -25,6 +22,11 @@ enum {
 
 void *memset(void *d, int c, size_t n);
 void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
+size_t strlen(const char *s);
+void *malloc(size_t n);
+void free(void *p);
 
 uint32_t timer_ms(void);
 void wait_ms(uint32_t ms);

@@ -416,7 +416,7 @@ So "hold 0" runs the same SD loader as `*` `7` `0`. That loader reads `fpbin_t11
 
 Restoring the whole MMIRes (`step3_restore_original.sh`) blanks block 605 too. Then "hold 0" makes boot0 fail on that block; boot normally and re-run stepM1.
 
-## mocor recovery (2026-11-26, built)
+## mocor recovery (2026-11-26, **v0.1 verified on hardware**, over USB and from flash)
 
 The boot-menu payload is a freestanding program in `recovery/`, built with clang by `tools/build_recovery.py`:
 - linked at 0x80100000 with a DHTB header and entry at +0x200, so the same file runs from boot0 and over USB (the FDL1's exec also jumps to +0x200);

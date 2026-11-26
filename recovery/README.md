@@ -11,6 +11,7 @@ power-on (`tools/bootmenu/hook.S`). It can also be started over USB without flas
 |---|---|
 | Reboot system now | Watchdog reset. With 0 released, the phone boots normally. |
 | Run from SD card (fpdoom) | Starts fpdoom's SD loader (from IRAM, like the boot ROM), which runs `fpbin_t117/fpmain.bin`. |
+| Back up to SD card | The whole flash (135 MB) to `MOCOR/NANDxxxx.BIN` on the card, raw pages with spare, the same format as the PC dump (`dump/nand_raw_oob.bin`). A `.TXT` next to it has the CRC32. Check it on the PC with `tools/check_backup.py`. Takes several minutes; RSK cancels. |
 | Phone info | Chip id, display panel id, boot0's key scan. |
 | Key test | Shows each key's hardware code and keymap value. |
 
@@ -21,9 +22,11 @@ header and entry at +0x200. Three data blobs are appended from your own files; t
 - `pinmap.bin` and `keymap.bin` (from your firmware, made by `fphelper_t117`);
 - fpdoom's `sdboot_t117.bin`, with its DRAM init skipped because boot0 already did it.
 
+SD card and FAT32 (with writing) come from fpdoom's `sdio.c`, `microfat.c` and `fatfile.c`. They're copied unmodified into `fp/`, with small shim headers instead of a C library. NAND reading uses the boot ROM's micro-program, as in `loader/t117_fdl/nand.c`. The MMU and D-cache stay off, so DMA needs no cache maintenance; the I-cache is on.
+
 ## Credits
 
 The hardware code (display over SPI1 and the LCD controller, pin table, keypad, backlight, watchdog) and the
-8x16 font come from [fpdoom](https://github.com/ilyakurdyukov/fpdoom) by Ilya Kurdyukov, which is public domain
+8x16 font, as well as the SD card and FAT code in `fp/`, come from [fpdoom](https://github.com/ilyakurdyukov/fpdoom) by Ilya Kurdyukov, which is public domain
 (Unlicense). The panel settings are the ones that work on this phone: config 0x8888b6 (ST7789P3),
 `--spi_mode 1`, backlight `rgbw=0x14`.

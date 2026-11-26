@@ -1,0 +1,47 @@
+/* mocor recovery: SD card + FAT32 through fpdoom's sdio.c / microfat.c / fatfile.c (recovery/fp/) */
+#include <stdint.h>
+#include <string.h>
+#include "fp/sdio.h"
+
+#define FAT_READ_SYS if (sdio_read_block(sector, buf)) break;
+#define FAT_WRITE_SYS if (sdio_write_block(sector, buf)) break;
+#include "fp/microfat.h"
+#include "fp/fatfile.h"
+#include "sd.h"
+
+static uint8_t fatbuf[1024] __attribute__((aligned(32)));
+static int mounted;
+
+int sd_mount(void) {
+	if (mounted) return 0;
+	sdio_init();
+	if (sdcard_init()) return -1;
+	fatdata_glob.buf = fatbuf;
+	if (fat_init(&fatdata_glob, 0)) return -2;
+	mounted = 1;
+	return 0;
+}
+
+int sd_mkdir(const char *name) {
+	unsigned c = fat_dir_clust(&fatdata_glob, name);
+	if (c) return 0;
+	c = fat_make_dir(&fatdata_glob, fatdata_glob.root, name);
+	return c == FAT_CLUST_ERR ? -1 : 0;
+}
+
+int sd_exists(const char *path) {
+	return fat_find_path(&fatdata_glob, path) != 0;
+}
+
+void *sd_create(const char *path) { return fat_fopen(path, "wb"); }
+
+int sd_write(void *f, const void *data, uint32_t len) {
+	return fat_fwrite(data, 1, len, f) == len ? 0 : -1;
+}
+
+int sd_close(void *f) {
+	int r = fat_fclose(f);
+	fat_flush_buf1(&fatdata_glob);
+	fat_flush_buf2(&fatdata_glob);
+	return r;
+}

@@ -18,11 +18,50 @@ void *memset(void *d, int c, size_t n) {
 
 void *memcpy(void *d, const void *s, size_t n) {
 	uint8_t *p = d; const uint8_t *q = s;
+	/* DRAM is uncached here (MMU off): copy words when both sides are aligned */
+	if (!(((uintptr_t)p | (uintptr_t)q) & 3)) {
+		for (; n >= 4; n -= 4, p += 4, q += 4) *(uint32_t *)p = *(const uint32_t *)q;
+	}
 	while (n--) *p++ = *q++;
 	return d;
 }
 
+void *memmove(void *d, const void *s, size_t n) {
+	uint8_t *p = d; const uint8_t *q = s;
+	if (p <= q || p >= q + n) return memcpy(d, s, n);
+	while (n--) p[n] = q[n];
+	return d;
+}
+
+int memcmp(const void *a, const void *b, size_t n) {
+	const uint8_t *p = a, *q = b;
+	for (; n; n--, p++, q++) if (*p != *q) return *p - *q;
+	return 0;
+}
+
+size_t strlen(const char *s) {
+	size_t n = 0;
+	while (s[n]) n++;
+	return n;
+}
+
+/* bump allocator for the FAT code (it allocates very little; free does nothing) */
+#define HEAP_START 0x80600000
+#define HEAP_END   0x80700000
+static uint32_t heap_pos = HEAP_START;
+
+void *malloc(size_t n) {
+	uint32_t p = (heap_pos + 7) & ~7u;
+	if (p + n > HEAP_END) return 0;
+	heap_pos = p + n;
+	return (void *)p;
+}
+
+void free(void *p) { (void)p; }
+
 uint32_t timer_ms(void) { return MEM4(0x4023000c); }
+uint32_t sys_timer_ms(void) { return timer_ms(); }
+void sys_wait_ms(uint32_t ms) { wait_ms(ms); }
 
 void wait_ms(uint32_t ms) {
 	uint32_t t0 = timer_ms();

@@ -3,8 +3,10 @@
  * testing (flashtest/stepR_usb.sh). Text menu: Up/Down move, OK (centre) or left soft key selects,
  * right soft key goes back, number keys pick an item directly. */
 #include "hw.h"
+#include "sd.h"
+#include "nand.h"
 
-#define VERSION "0.1"
+#define VERSION "0.2"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -91,6 +93,8 @@ typedef struct {
 	int count;
 } menu_t;
 
+static int progress = -1;		/* 0..1000 while a long job runs */
+
 static void draw(const menu_t *m, int sel, const char *hint) {
 	int i, y;
 	fill(0, 0, LCD_W, LCD_H, C_BG);
@@ -104,6 +108,10 @@ static void draw(const menu_t *m, int sel, const char *hint) {
 			text(8, y, m->items[i], C_SEL_FG);
 		} else text(8, y, m->items[i], C_ITEM);
 	}
+	if (progress >= 0) {
+		fill(8, 150, LCD_W - 16, 14, C_LINE);
+		fill(10, 152, (LCD_W - 20) * progress / 1000, 10, C_SEL_BG);
+	}
 	fill(0, LCD_H - 18 - LOG_LINES * 16 - 6, LCD_W, 1, C_LINE);
 	for (i = 0; i < LOG_LINES; i++)
 		text(4, LCD_H - 18 - (LOG_LINES - i) * 16 - 2, logbuf[i], C_LOG);
@@ -115,6 +123,10 @@ static int wait_key(void) {
 	int k;
 	while (!(k = keypad_poll(0))) wait_ms(10);
 	return k;
+}
+
+static void wait_back(void) {
+	while (wait_key() != KEY_RSOFT) continue;
 }
 
 /* returns the chosen index, or -1 for back */
@@ -157,6 +169,121 @@ static void run_sd(const menu_t *m, int sel) {
 
 static uint32_t panel_id;
 
+static char *dec(char *p, uint32_t v) {
+	char t[11]; int n = 0;
+	do t[n++] = '0' + v % 10; while (v /= 10);
+	while (n) *p++ = t[--n];
+	*p = 0;
+	return p;
+}
+
+static uint32_t crc_table[256];
+
+static uint32_t crc32(uint32_t crc, const uint8_t *p, uint32_t n) {
+	if (!crc_table[1]) {
+		uint32_t i, j, c;
+		for (i = 0; i < 256; i++) {
+			for (c = i, j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ c >> 1 : c >> 1;
+			crc_table[i] = c;
+		}
+	}
+	crc = ~crc;
+	while (n--) crc = crc_table[(crc ^ *p++) & 0xff] ^ crc >> 8;
+	return ~crc;
+}
+
+static int confirm(const char *title, const char *l1, const char *l2) {
+	static const char *const none[] = { 0 };
+	menu_t m = { title, none, 0 };
+	int i, k;
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	log_line(l1); log_line(l2);
+	draw(&m, 0, "OK=start  RSK=cancel");
+	while ((k = wait_key()) != KEY_CENTER && k != KEY_LSOFT && k != KEY_RSOFT);
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	return k != KEY_RSOFT;
+}
+
+/* Whole flash, raw (on-die ECC off), 2048 + 64 bytes per page: the same format as the PC dump
+   (dump/nand_raw_oob.bin), so tools/split_oob.py and the restore scripts take it as is. */
+#define BACKUP_BUF ((uint8_t *)0x80800000)
+#define BLOCK_RAW (NAND_PAGES_PER_BLOCK * (NAND_PAGE + NAND_SPARE))
+
+static void backup(const menu_t *mm, int sel) {
+	static const char *const none[] = { 0 };
+	menu_t m = { "Back up to SD card", none, 0 };
+	char name[24], b[40], *p;
+	void *f;
+	uint32_t blk, crc = 0, t0, i;
+	int r, err = 0;
+
+	if (!confirm("Back up to SD card", "Whole flash, 135 MB, raw.", "Takes several minutes.")) return;
+	log_line("Mounting the SD card...");
+	draw(&m, 0, "");
+	if ((r = sd_mount())) {
+		log_line(r == -1 ? "No SD card (or init failed)" : "SD card is not FAT32");
+		draw(&m, 0, "RSK=back"); wait_back(); return;
+	}
+	if (sd_mkdir("MOCOR")) { log_line("Can't make MOCOR folder"); err = 1; }
+	for (i = 1; !err && i < 10000; i++) {
+		p = str(name, "MOCOR/NAND"); p = dec(p, i);
+		/* zero-pad to 4 digits */
+		{ int len = p - (name + 10); if (len < 4) { memmove(name + 10 + 4 - len, name + 10, len + 1); memset(name + 10, '0', 4 - len); } }
+		str(name + 14, ".BIN");
+		if (!sd_exists(name)) break;
+	}
+	if (!err && !(f = sd_create(name))) { log_line("Can't create the file"); err = 1; }
+	if (err) { draw(&m, 0, "RSK=back"); wait_back(); return; }
+
+	p = str(b, "Writing "); str(p, name); log_line(b);
+	t0 = timer_ms();
+	progress = 0;
+	for (blk = 0; blk < NAND_BLOCKS; blk++) {
+		uint32_t pg;
+		for (pg = 0; pg < NAND_PAGES_PER_BLOCK; pg++) {
+			uint8_t *d = BACKUP_BUF + pg * (NAND_PAGE + NAND_SPARE);
+			if (nand_read_page(blk * NAND_PAGES_PER_BLOCK + pg, d, d + NAND_PAGE, 0) < 0) { err = 2; break; }
+		}
+		if (err) break;
+		crc = crc32(crc, BACKUP_BUF, BLOCK_RAW);
+		if (sd_write(f, BACKUP_BUF, BLOCK_RAW)) { err = 3; break; }
+		if (keypad_poll(0) == KEY_RSOFT) { err = 4; break; }
+		if ((blk & 7) == 7 || blk == NAND_BLOCKS - 1) {
+			uint32_t el = (timer_ms() - t0) / 1000, left = el * (NAND_BLOCKS - blk - 1) / (blk + 1);
+			progress = (blk + 1) * 1000 / NAND_BLOCKS;
+			p = str(b, "block "); p = dec(p, blk + 1); p = str(p, "/1024, "); p = dec(p, left / 60);
+			p = str(p, " min left");
+			memcpy(logbuf[LOG_LINES - 1], b, 31); logbuf[LOG_LINES - 1][30] = 0;
+			draw(&m, 0, "RSK=cancel");
+		}
+	}
+	{ uint8_t tmp[NAND_PAGE + NAND_SPARE] __attribute__((aligned(32)));
+	  nand_read_page(0, tmp, tmp + NAND_PAGE, 0x10); }	/* back to the boot ROM's setting (on-die ECC on) */
+	sd_close(f);
+	progress = -1;
+	if (err) {
+		log_line(err == 2 ? "NAND read timeout - stopped" : err == 3 ? "SD write failed (card full?)" :
+			"Cancelled");
+		log_line("The file is incomplete.");
+	} else {
+		/* a small text file next to it, with the CRC32 to check on the PC */
+		char info[200];
+		void *t;
+		p = str(info, "mocor recovery " VERSION " backup\r\nfile: "); p = str(p, name + 6);
+		p = str(p, "\r\nformat: raw NAND pages, 2048 data + 64 spare (like dump/nand_raw_oob.bin)\r\nsize: ");
+		p = dec(p, NAND_BLOCKS * BLOCK_RAW); p = str(p, "\r\ncrc32: "); p = hex(p, crc, 8);
+		p = str(p, "\r\nchip id: "); p = hex(p, chip_id(), 8); p = str(p, "\r\n");
+		str(name + 15, "TXT");
+		if ((t = sd_create(name))) { sd_write(t, info, p - info); sd_close(t); }
+		p = str(b, "Done. crc32 "); hex(p, crc, 8); log_line(b);
+		p = str(b, "Info: "); str(p, name + 6); log_line(b);
+	}
+	p = str(b, "Took "); p = dec(p, (timer_ms() - t0) / 1000); str(p, " s"); log_line(b);
+	draw(&m, 0, "RSK=back");
+	wait_back();
+	(void)mm; (void)sel;
+}
+
 static void info(void) {
 	static const char *const none[] = { 0 };
 	menu_t m = { "Phone info", none, 0 };
@@ -169,7 +296,7 @@ static void info(void) {
 	log_line(b);
 	log_line("Payload: flash block 605");
 	draw(&m, 0, "RSK=back");
-	while (wait_key() != KEY_RSOFT);
+	wait_back();
 	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
 }
 
@@ -195,10 +322,11 @@ static void key_test(void) {
 static const char *const main_items[] = {
 	"Reboot system now",
 	"Run from SD card (fpdoom)",
+	"Back up to SD card",
 	"Phone info",
 	"Key test",
 };
-static const menu_t main_menu = { "Main menu", main_items, 4 };
+static const menu_t main_menu = { "Main menu", main_items, 5 };
 
 int main(void) {
 	uint32_t len;
@@ -227,8 +355,9 @@ int main(void) {
 		switch (c) {
 		case 0: reboot(&main_menu, sel); break;
 		case 1: run_sd(&main_menu, sel); break;
-		case 2: info(); break;
-		case 3: key_test(); break;
+		case 2: backup(&main_menu, sel); break;
+		case 3: info(); break;
+		case 4: key_test(); break;
 		}
 	}
 }
