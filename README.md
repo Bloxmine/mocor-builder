@@ -24,7 +24,7 @@ Everything is built and previewed on your computer, then written to the phone ov
 | Main menu: hide, reorder, add apps | ✅ tested on hardware, through the phone's own settings (NV) |
 | Running unsigned code | ✅ tested on hardware: the boot ROM accepts a boot0 signed with *your own* key (a type-0 certificate weakness); boot1 and kernel are patched to skip their checks. See NOTES.md, "Boot chain". |
 | Boot menu key | ✅ tested on hardware: hold `0` at power-on to run a payload from flash instead of the phone OS. |
-| mocor recovery | ✅ tested on hardware: a recovery-style boot menu (`recovery/`): reboot, run fpdoom from the SD card, back up the whole flash to the SD card (verified: CRC-checked, same format as the PC dump), phone info, key test. |
+| mocor recovery | ✅ tested on hardware: a recovery-style boot menu (`recovery/`): reboot, run fpdoom from the SD card, back up the whole flash to the SD card (CRC-checked, same format as the PC dump), restore or install themes from the SD card (resource partition only), phone info, key test. All tested on hardware. |
 
 ## Theme Studio
 
