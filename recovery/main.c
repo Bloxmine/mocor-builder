@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.4"
+#define VERSION "0.4.1"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -95,6 +95,7 @@ typedef struct {
 
 static int progress = -1;		/* 0..1000 while a long job runs */
 static uint32_t ram_mb;			/* DRAM size in MiB; 0 until "Memory test" has run */
+static uint32_t aon0_boot;		/* AON APB reg 0 as boot0 left it, read before any of our init */
 
 static void draw(const menu_t *m, int sel, const char *hint) {
 	int i, y;
@@ -338,6 +339,10 @@ static void info(void) {
 		p = str(b, "DRAM:     "); p = dec(p, ram_mb); str(p, " MiB");
 		log_line(b);
 	}
+	/* bits 17-18 are the audio codec's enable gate (set by the stock codec driver through the
+	 * 0x402e1000 SET alias); read only - nothing here writes them */
+	p = str(b, "AON reg0: 0x"); p = hex(p, aon0_boot, 8); p = str(p, " aud "); dec(p, aon0_boot >> 17 & 3);
+	log_line(b);
 	log_line("Payload: flash block 605");
 	draw(&m, 0, "RSK=back");
 	wait_back();
@@ -585,6 +590,7 @@ int main(void) {
 	const short *keymap;
 	int sel = 0;
 
+	aon0_boot = MEM4(0x402e0000);		/* first, before chip_init() and pin_init() set bits */
 	chip_init();				/* clocks/PMU as fpdoom's sdboot sets them (SD needs it) */
 	if (pinmap) pin_init(pinmap, len);
 	panel_id = lcd_init();

@@ -906,9 +906,14 @@ way to drive it - it cannot disturb the other bits in that register.
 
 ### Next steps
 
-1. **Read, don't write: confirm the enable gate.** Add AON APB register 0 (`0x402e0000`) to mocor
-   recovery's Phone info and see whether bits 17-18 are set after boot0. AON is always powered, so this
-   read is safe.
+1. **Read, don't write: confirm the enable gate.** ⏳ Implemented in mocor recovery v0.4.1: Phone info
+   shows `AON reg0: 0x... aud N`, captured as the first statement of `main()`, before any of our own
+   init sets bits there. Awaiting a hardware run. Known so far:
+   - In download mode (`dump/402e0000.bin`) it reads `0xf411e400`, bits 17-18 = **0**: codec off, as
+     expected from the boot ROM.
+   - Recovery itself already uses `0x402e1000` as the write-1-to-set alias of this register (keypad
+     `0x100`, NAND `0x100000`, fpdoom's SD init `0x10000`, `0x400`), which independently confirms the
+     SET-alias reading of the codec's `0x402e1000 = 0x60000`. None of that code touches bits 17-18.
 2. **Do not read `0x40000000` until the gate is on.** An access to a block whose clock is gated can
    stall the bus - this project already hit exactly that with the LCD (see "Backup to SD", pitfall 2).
    Enable through the SET alias (`0x402e1000 = 0x60000`), then read the block, then clear through the
