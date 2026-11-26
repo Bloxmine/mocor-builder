@@ -12,6 +12,7 @@ power-on (`tools/bootmenu/hook.S`). It can also be started over USB without flas
 | Reboot system now | Watchdog reset. With 0 released, the phone boots normally. |
 | Run from SD card (fpdoom) | Starts fpdoom's SD loader (from IRAM, like the boot ROM), which runs `fpbin_t117/fpmain.bin`. |
 | Back up to SD card | The whole flash (135 MB) to `MOCOR/NANDxxxx.BIN` on the card, raw pages with spare, the same format as the PC dump (`dump/nand_raw_oob.bin`). A `.TXT` next to it has the CRC32. Check it on the PC with `tools/check_backup.py`. Takes several minutes; RSK cancels. |
+| Restore from SD card | Writes the **resource partition only** (blocks 445–604: theme, texts, sounds; never boot, code, settings or the menu itself). Sources in `MOCOR/`: `NAME.THM`, a theme build (Theme Studio's `mmires_pages.bin`, renamed), or `NANDxxxx.BIN`, a backup (only its resource blocks are used). The source must start with the `sres0001` container in the static page format. Each block is compared first and skipped when unchanged; otherwise it's erased, programmed and read back (one retry). |
 | Phone info | Chip id, display panel id, boot0's key scan. |
 | Key test | Shows each key's hardware code and keymap value. |
 
@@ -33,7 +34,7 @@ The hardware code (display over SPI1 and the LCD controller, pin table, keypad, 
 
 ## Testing the FAT code on a PC
 
-`recovery/test/fat_sim.c` runs the same FAT code (`fp/`) against a disk image:
+`recovery/test/fat_sim.c` (write) and `fat_read.c` (list, seek, read) run the same FAT code (`fp/`) against a disk image:
 
 ```sh
 cc -O1 -iquote recovery/fp -DFAT_WRITE=1 -o fat_sim recovery/test/fat_sim.c recovery/fp/microfat.c recovery/fp/fatfile.c

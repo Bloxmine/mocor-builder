@@ -54,3 +54,29 @@ int sd_close(void *f) {
 	fat_flush_buf2(&fatdata_glob);
 	return r;
 }
+
+void *sd_open(const char *path) { return fat_fopen(path, "rb"); }
+
+int sd_read(void *f, void *data, uint32_t len) {
+	return fat_fread(data, 1, len, f) == len ? 0 : -1;
+}
+
+uint32_t sd_size(void *f) { return ((fatfile_t *)f)->size; }
+
+int sd_seek(void *f, uint32_t pos) { return fat_fseek(f, pos, 0); }
+
+typedef struct { sd_list_cb cb; void *data; } list_ctx;
+
+static int list_cb(void *d, fat_entry_t *p, const char *name) {
+	list_ctx *c = d;
+	if (p->entry.attr & (FAT_ATTR_DIR | FAT_ATTR_VOL)) return 0;
+	return c->cb(c->data, name, p->entry.size);
+}
+
+int sd_list(const char *dir, sd_list_cb cb, void *data) {
+	list_ctx c = { cb, data };
+	unsigned clust = fat_dir_clust(&fatdata_glob, dir);
+	if (!clust) return -1;
+	fat_enum_name(&fatdata_glob, clust, list_cb, &c);
+	return 0;
+}

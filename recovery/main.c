@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.2.4"
+#define VERSION "0.3"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -77,7 +77,7 @@ static char *str(char *p, const char *s) {
 
 /* ---- screen layout: title, menu, log, hints ---- */
 
-#define LOG_LINES 7
+#define LOG_LINES 6
 static char logbuf[LOG_LINES][31];
 
 static void log_line(const char *s) {
@@ -358,14 +358,190 @@ static void key_test(void) {
 	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
 }
 
+
+/* ---- restore / install from SD: resource partition only (blocks 445..604, see nand.h) ---- */
+
+#define CUR_BUF ((uint8_t *)0x80900000)
+#define MAX_FILES 10
+
+typedef struct { char name[40]; uint32_t size; int kind; } sdfile_t;	/* kind 1 theme, 2 backup */
+static sdfile_t files[MAX_FILES];
+static char file_text[MAX_FILES][31];
+static const char *file_items[MAX_FILES];
+static int nfiles;
+
+static int ends_with(const char *s, const char *ext) {
+	size_t n = strlen(s), m = strlen(ext), i;
+	if (n < m) return 0;
+	for (i = 0; i < m; i++) {
+		char a = s[n - m + i];
+		if (a >= 'a' && a <= 'z') a -= 32;
+		if (a != ext[i]) return 0;
+	}
+	return 1;
+}
+
+static int collect(void *d, const char *name, uint32_t size) {
+	sdfile_t *f = &files[nfiles];
+	char *p;
+	int kind = 0;
+	(void)d;
+	if (ends_with(name, ".THM") && size && !(size % BLOCK_RAW) &&
+			size / BLOCK_RAW <= NAND_WR_LAST - NAND_WR_FIRST + 1) kind = 1;
+	else if (ends_with(name, ".BIN") && size == NAND_BLOCKS * BLOCK_RAW) kind = 2;
+	if (!kind || strlen(name) >= sizeof(f->name)) return 0;
+	str(f->name, name);
+	f->size = size;
+	f->kind = kind;
+	p = str(file_text[nfiles], kind == 1 ? "Theme " : "Resources from ");
+	{ int i; for (i = 0; name[i] && p < file_text[nfiles] + 30; i++) *p++ = name[i]; *p = 0; }
+	file_items[nfiles] = file_text[nfiles];
+	return ++nfiles == MAX_FILES;
+}
+
+static int blank(const uint8_t *p, uint32_t n) {
+	const uint32_t *w = (const uint32_t *)p;
+	for (n /= 4; n; n--) if (*w++ != ~0u) return 0;
+	return 1;
+}
+
+static int same(const uint8_t *a, const uint8_t *b, uint32_t n) {
+	const uint32_t *x = (const uint32_t *)a, *y = (const uint32_t *)b;
+	for (n /= 4; n; n--) if (*x++ != *y++) return 0;
+	return 1;
+}
+
+static void read_block(uint32_t blk, uint8_t *dst) {
+	uint32_t pg;
+	for (pg = 0; pg < NAND_PAGES_PER_BLOCK; pg++) {
+		uint8_t *d = dst + pg * (NAND_PAGE + NAND_SPARE);
+		if (nand_read_page(blk * NAND_PAGES_PER_BLOCK + pg, d, d + NAND_PAGE, 0) < 0)
+			memset(d, 0, NAND_PAGE + NAND_SPARE);	/* timeout: forces a mismatch */
+	}
+}
+
+static const char *nand_err(int r) {
+	return r == -3 ? "bad block" : r == -4 ? "erase failed" : r == -5 ? "program failed" :
+		r == -2 ? "block not allowed" : "NAND timeout";
+}
+
+static void restore_file(const sdfile_t *sf) {
+	static const char *const none[] = { 0 };
+	menu_t m = { "Restore from SD card", none, 0 };
+	char path[48], b[40], *p;
+	void *f;
+	uint32_t n, i, written = 0, skipped = 0, t0;
+	int err = 0;
+
+	p = str(path, "MOCOR/"); str(p, sf->name);
+	n = sf->kind == 1 ? sf->size / BLOCK_RAW : NAND_WR_LAST - NAND_WR_FIRST + 1;
+	if (!(f = sd_open(path))) { log_line("Can't open the file"); goto out; }
+	if (sf->kind == 2 && sd_seek(f, NAND_WR_FIRST * BLOCK_RAW)) { log_line("Seek failed"); goto out; }
+	if (sd_read(f, BACKUP_BUF, BLOCK_RAW)) { log_line("Read failed"); goto out; }
+	/* a resource partition starts with the sres container, in the static-partition page format */
+	if (memcmp(BACKUP_BUF, "sres0001", 8) || memcmp(BACKUP_BUF + NAND_PAGE, "\xff\xd4\x40\xff", 4)) {
+		log_line("Not a resource image - refused");
+		goto out;
+	}
+	p = str(b, "Write "); p = dec(p, n); p = str(p, " blocks from "); dec(p, NAND_WR_FIRST);
+	{
+		char b2[31];
+		p = str(b2, "(to "); p = dec(p, NAND_WR_FIRST + n - 1); str(p, "), verify each");
+		if (!confirm("Restore resources", b, b2)) { sd_close(f); return; }
+	}
+	log_line(sf->name);
+	t0 = timer_ms();
+	progress = 0;
+	for (i = 0; i < n && !err; i++) {
+		uint32_t blk = NAND_WR_FIRST + i, pg, attempt;
+		if (i && sd_read(f, BACKUP_BUF, BLOCK_RAW)) { log_line("SD read failed"); err = 1; break; }
+		read_block(blk, CUR_BUF);
+		if (same(BACKUP_BUF, CUR_BUF, BLOCK_RAW)) { skipped++; goto next; }
+		for (attempt = 0; attempt < 2; attempt++) {
+			int r = nand_erase_block(blk);
+			if (r) { p = str(b, "block "); p = dec(p, blk); p = str(p, ": "); str(p, nand_err(r));
+				log_line(b); err = 1; break; }
+			for (pg = 0; pg < NAND_PAGES_PER_BLOCK && !err; pg++) {
+				const uint8_t *d = BACKUP_BUF + pg * (NAND_PAGE + NAND_SPARE);
+				if (blank(d, NAND_PAGE + NAND_SPARE)) continue;
+				r = nand_program_page(blk * NAND_PAGES_PER_BLOCK + pg, d);
+				if (r) { p = str(b, "page "); p = dec(p, pg); p = str(p, ": "); str(p, nand_err(r));
+					log_line(b); err = 1; }
+			}
+			if (err) break;
+			read_block(blk, CUR_BUF);
+			if (same(BACKUP_BUF, CUR_BUF, BLOCK_RAW)) break;
+		}
+		if (!err && attempt == 2) {
+			p = str(b, "block "); p = dec(p, blk); str(p, ": verify failed"); log_line(b); err = 1;
+		}
+		if (!err) written++;
+next:
+		progress = (i + 1) * 1000 / n;
+		p = str(b, "block "); p = dec(p, i + 1); p = str(p, "/"); p = dec(p, n); p = str(p, " written ");
+		dec(p, written);
+		memcpy(logbuf[LOG_LINES - 1], b, 31); logbuf[LOG_LINES - 1][30] = 0;
+		draw(&m, 0, "");
+	}
+	{ uint8_t tmp[NAND_PAGE + NAND_SPARE] __attribute__((aligned(64)));
+	  nand_read_page(0, tmp, tmp + NAND_PAGE, 0x10); }	/* back to the boot ROM's setting */
+	sd_close(f);
+	progress = -1;
+	if (err) {
+		log_line("STOPPED. The resources may be");
+		log_line("incomplete: restore a backup.");
+	} else {
+		p = str(b, "Done: "); p = dec(p, written); p = str(p, " written, "); dec(p, skipped);
+		log_line(b);
+		log_line("Reboot to see it.");
+	}
+	p = str(b, "Took "); p = dec(p, (timer_ms() - t0) / 1000); str(p, " s"); log_line(b);
+out:
+	draw(&m, 0, "RSK=back");
+	wait_back();
+}
+
+static void restore(void) {
+	static const char *const none[] = { 0 };
+	menu_t m = { "Restore from SD card", none, 0 };
+	int r, i, c;
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	log_line("Mounting the SD card...");
+	draw(&m, 0, "");
+	if ((r = sd_mount(0, 0))) {
+		log_line(r == -1 ? "No SD card (or init failed)" : "SD card is not FAT32");
+		draw(&m, 0, "RSK=back"); wait_back(); return;
+	}
+	nfiles = 0;
+	sd_list("MOCOR", collect, 0);
+	if (!nfiles) {
+		log_line("Nothing to restore in MOCOR/:");
+		log_line(" NAME.THM = a theme build");
+		log_line("  (mmires_pages.bin)");
+		log_line(" NANDxxxx.BIN = a backup");
+		draw(&m, 0, "RSK=back"); wait_back(); return;
+	}
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	log_line("Writes the resource partition");
+	log_line("only (theme, texts, sounds).");
+	{
+		menu_t fm = { "Restore from SD card", file_items, nfiles };
+		c = run_menu(&fm, 0);
+	}
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	if (c >= 0) restore_file(&files[c]);
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+}
+
 static const char *const main_items[] = {
 	"Reboot system now",
 	"Run from SD card (fpdoom)",
 	"Back up to SD card",
+	"Restore from SD card",
 	"Phone info",
 	"Key test",
 };
-static const menu_t main_menu = { "Main menu", main_items, 5 };
+static const menu_t main_menu = { "Main menu", main_items, 6 };
 
 int main(void) {
 	uint32_t len;
@@ -396,8 +572,9 @@ int main(void) {
 		case 0: reboot(&main_menu, sel); break;
 		case 1: run_sd(&main_menu, sel); break;
 		case 2: backup(&main_menu, sel); break;
-		case 3: info(); break;
-		case 4: key_test(); break;
+		case 3: restore(); break;
+		case 4: info(); break;
+		case 5: key_test(); break;
 		}
 	}
 }

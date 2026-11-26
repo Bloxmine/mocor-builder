@@ -10,4 +10,11 @@ int sd_exists(const char *path);
 void *sd_create(const char *path);	/* 8.3 names; directories must exist */
 int sd_write(void *f, const void *data, uint32_t len);
 int sd_close(void *f);
+void *sd_open(const char *path);		/* read */
+int sd_read(void *f, void *data, uint32_t len);	/* 0 = all read */
+uint32_t sd_size(void *f);
+int sd_seek(void *f, uint32_t pos);
+/* lists the files in a directory (long names); the callback returns nonzero to stop */
+typedef int (*sd_list_cb)(void *data, const char *name, uint32_t size);
+int sd_list(const char *dir, sd_list_cb cb, void *data);
 #endif
