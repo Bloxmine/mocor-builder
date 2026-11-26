@@ -652,21 +652,25 @@ Other audio source names present, not yet located in code: `audio_dai_vbc.c`, `a
 
 ### Registers these blocks load
 
-123 code sites load an address in `0x406086xx`–`0x40608exx`, i.e. the codec's ADI register window:
+> **Superseded.** This was the first pass, before attribution was checked. It is kept only to show what
+> the raw scan said; the authoritative list is "Audio registers, graded by how far the code is from an
+> anchor" below, and three of the rows here are withdrawn. Read that table, not this one.
 
-| Register | Loaded by | Block |
-|---|---|---|
-| `0x4060804c`, `0x40608050` | x1 each | VBC block |
-| `0x40608700`, `0x40608800`, `0x40608d34` | x1 each | SC2720 codec block |
-| `0x40608a20` | **x13** | second codec block |
-| `0x40608c00` | x5 | both codec blocks |
-| `0x40608c08` | x2 | second codec block (also the watchdog enable path in `hw.c`) |
-| `0x40608e0c` | **x12** | second codec block |
-| `0x40608e24` | **x11** | VBC block |
-| `0x402b1000`, `0x402e1000` | x1 each | clock/APB enables |
+123 code sites load an address in `0x406086xx`-`0x40608exx`. Grouped by the block doing the loading:
 
-The heavily-used ones (`0x40608a20`, `0x40608e0c`, `0x40608e24`) are the likely control/enable
-registers; the single-use ones are probably one-off setup.
+| Register | Loaded by | Block | Status |
+|---|---|---|---|
+| `0x40608e24` | x11 | VBC block | ✅ anchored audio |
+| `0x40608c00` | x5 | VBC + SC2720 blocks | ✅ anchored audio (two paths) |
+| `0x4060804c`, `0x40608050` | x1 each | VBC block | candidate, same TU |
+| `0x40608700`, `0x40608800`, `0x40608d34` | x1 each | SC2720 codec block | candidate, same TU |
+| `0x40608a20` | x13 | "second codec block" | ❌ **withdrawn** - not audio |
+| `0x40608e0c` | x12 | "second codec block" | ❌ **withdrawn** - not audio |
+| `0x40608c08` | x2 | "second codec block" | ❌ **withdrawn** - not audio |
+| `0x402b1000`, `0x402e1000` | x1 each | clock/APB enables | candidate |
+
+The "second codec block" (file `0x01c400`) was never anchored to an audio string - it was picked for
+register density, which is not evidence. See the retraction below.
 
 ### How much is public
 
