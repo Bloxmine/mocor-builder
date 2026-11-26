@@ -88,6 +88,18 @@ void adi_write(uint32_t addr, uint32_t val) {
 
 static void adi_or(uint32_t addr, uint32_t val) { adi_write(addr, adi_read(addr) | val); }
 
+/* adi_read() with a bound, for exploring registers whose block may not answer: 0 and *val on success,
+ * -1 if the read did not complete within ~3 ms (adi_read() itself waits forever). */
+int adi_read_to(uint32_t addr, uint32_t *val) {
+	uint32_t t0 = timer_ms();
+	int32_t a;
+	MEM4(0x40600028) = addr;
+	while ((a = MEM4(0x4060002c)) < 0)
+		if (timer_ms() - t0 > 3) return -1;
+	*val = (uint16_t)a;
+	return 0;
+}
+
 /* ---- pins: the firmware's own pin table (pinmap.bin, {addr, value} pairs) ---- */
 
 void pin_init(const uint32_t *pinmap, uint32_t len) {

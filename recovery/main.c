@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.5"
+#define VERSION "0.5.1"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -643,9 +643,58 @@ static void audio_probe(void) {
 	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
 }
 
+/* ---- analog codec dump (read only) ----
+ * The SC2720 codec's analog-die registers, as the stock driver addresses them: the analog bank
+ * 0x40608700-0x4060877c, the second bank 0x40608800-0x4060883c, and the enable / reset registers
+ * 0x40608c00-0x40608c14 (codec power is 0x40608c08 bit 0x10). 16-bit registers, read with the bounded
+ * adi_read_to(); a read that does not complete shows as "----". Nothing is written. */
+static const struct { uint32_t first, n; } dump_ranges[] = {
+	{ 0x40608700, 32 }, { 0x40608800, 16 }, { 0x40608c00, 6 },
+};
+#define DUMP_PER_LINE 4
+#define DUMP_LINES 14			/* 8 + 4 + 2 lines of up to four registers */
+
+static void analog_dump(void) {
+	static char lines[DUMP_LINES][31];
+	static const char *items[6];
+	menu_t m = { "Analog codec dump", items, 0 };
+	int nl = 0, timeouts = 0, page = 0, pages, i, k;
+	unsigned r;
+	char b[31], *p;
+	for (r = 0; r < sizeof(dump_ranges) / sizeof(dump_ranges[0]); r++)
+		for (i = 0; i < (int)dump_ranges[r].n; i += DUMP_PER_LINE) {
+			uint32_t a0 = dump_ranges[r].first + i * 4, v;
+			p = hex(lines[nl], a0 & 0xfff, 3);
+			for (k = 0; k < DUMP_PER_LINE && i + k < (int)dump_ranges[r].n; k++) {
+				*p++ = ' ';
+				if (adi_read_to(a0 + k * 4, &v)) { p = str(p, "----"); timeouts++; }
+				else p = hex(p, v, 4);
+			}
+			nl++;
+		}
+	pages = (nl + 5) / 6;
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	log_line("ADI regs, 16 bit, read only");
+	log_line("row 40608xxx, +4 per column");
+	p = str(b, "Timeouts: "); dec(p, timeouts); log_line(b);
+	for (;;) {
+		int kk;
+		m.count = 0;
+		for (i = page * 6; i < nl && i < page * 6 + 6; i++) items[m.count++] = lines[i];
+		p = str(b, "Page "); p = dec(p, page + 1); p = str(p, "/"); p = dec(p, pages);
+		str(p, "  OK=next RSK=back");
+		draw(&m, -1, b);
+		kk = wait_key();
+		if (kk == KEY_RSOFT) break;
+		if (kk == KEY_UP || kk == KEY_LEFT) page = page ? page - 1 : pages - 1;
+		else page = page + 1 < pages ? page + 1 : 0;
+	}
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+}
+
 static void advanced(void) {
-	static const char *const items[] = { "Memory test", "Audio gate probe", "Key test" };
-	static const menu_t am = { "Advanced", items, 3 };
+	static const char *const items[] = { "Memory test", "Audio gate probe", "Analog codec dump", "Key test" };
+	static const menu_t am = { "Advanced", items, 4 };
 	int sel = 0;
 	for (;;) {
 		int c = run_menu(&am, sel);
@@ -653,6 +702,7 @@ static void advanced(void) {
 		sel = c;
 		if (c == 0) mem_test();
 		else if (c == 1) audio_probe();
+		else if (c == 2) analog_dump();
 		else key_test();
 	}
 }

@@ -739,8 +739,8 @@ I picked for its register density and labelled "codec-b" without anchoring it. C
 - its argument is bounds-checked to `6000`–`9700` and clamped to 18 steps — **millivolts**, and one of
   its helpers (`0x80ddbb3a`) enables an analog block and reads a 9-bit value.
 
-That is an ADC / analog measurement path, not audio. No anchored audio code touches `0x40608c08` at all.
-**Update:** the real enable gate was found later, in AON APB register 0 - see "The audio enable gate" below.
+That is an ADC / analog measurement path, not audio.
+**Update (corrected twice):** the codec's clock gate is in AON APB register 0 ("The audio enable gate" below), and the codec *does* use `0x40608c08` - **bit `0x10`**, set by `PWR_S` through an address computed from `0x40608c14` that no literal scan could see ("The codec state machine" below). Only bits `0x40` / `0x80` are ruled out.
 
 What survives from that work, because it is independent of the mislabelled block:
 - the accessor pattern and the two ADI entry points above;
@@ -904,6 +904,75 @@ way to drive it - it cannot disturb the other bits in that register.
 | `0x40000000` + `0x08`…`0x3c` | — | **certain**: codec AP-side block (state struct pointer) |
 | AON APB reg 0 bits `0x60000` | — | **certain**: codec enable gate (`0x402e1000` / `0x402e2000`) |
 
+### The codec state machine and its power-up sequence (2026-11-26, `research/codecseq.py`, `codecstates.py`)
+
+**Register helpers.** `sprd_codec_state_v0.c` writes registers through two read-modify-write helpers:
+
+| Helper | Does |
+|---|---|
+| `0x80a327dc(set, reg, bits)` | `set ? reg \|= bits : reg &= ~bits` |
+| `0x80a32806(reg, val, mask)` | `reg = (reg & ~mask) \| (val & mask)`; if `reg − 0x40608700 ≤ 0xff` over ADI, otherwise a plain MMIO write - so **the analog codec bank is the 256 bytes at `0x40608700`** |
+
+Bank addresses come from the codec state struct (`ldr r6,=0x817884dc; ldr r1,[r6,#8]` → `0x40608700`;
+then `adds r1,#off`), so `codecseq.py` evaluates each call's arguments with loads through the
+decompressed RW image. It maps the analog bank field by field (`0x40608700`-`0x4060875c`,
+`0x40608800`-`0x40608838`); most accessors are `field(on)` setters whose on/off comes from the caller.
+
+**MOCOR runs on ThreadX.** `0x81096d2e` (`threadx_os.c`) asserts a thread context and sleeps: it is the
+`SCI_Sleep`-style OS sleep the codec calls between steps (units likely ms).
+
+**The state machine.** A table of exactly 15 Thumb function pointers at `0x814e02f8` (image) is the
+handler table, in the same order as the 15 state names at `0x8178850c`. `0x80a35410` is `set_state(st)`:
+it asserts `st<MAX_S`, logs `"[AUDTICK] set st=%s %d"` and stores the previous and new state. The
+machine is **ticked**: a ThreadX timer (`0x810973da` change / `0x81097604` activate, callback
+`0x80a36715`) re-runs the current handler, and a handler can re-arm it to wait N ticks. Requests live
+in a BSS struct at `0x81b43cac`: fields `+0x0c`…`+0x2c` hold `1` / `2` (open / close requests), `+0x54`
+the current state, `+0x58` the previous one, `+0x5c` a per-state step counter.
+
+| # | State | Handler | # | State | Handler |
+|---|---|---|---|---|---|
+| 0 | OFF_S | `0x80a35490` | 8 | DA_CLK_S | `0x80a35b6e` |
+| 1 | PWR_S | `0x80a35510` | 9 | DAC_LIN_S | `0x80a35cd6` |
+| 2 | SLP_S | `0x80a355ae` | 10 | MIX_S | `0x80a35d60` |
+| 3 | COMM_ON_S | `0x80a3560a` | 11 | HP_POP_S | `0x80a35eec` |
+| 4 | ON_STOP_S | `0x80a3587a` | 12 | LOUT_HP_S | `0x80a360fa` |
+| 5 | AD_S | `0x80a359de` | 13 | MUTE_S | `0x80a361f2` |
+| 6 | LIN_REC_S | `0x80a35a6c` | 14 | CLOSE_WAIT_S | `0x80a3582c` |
+| 7 | DA_S | `0x80a35b08` | | | |
+
+`OFF_S` goes to `PWR_S` when `req+0x2c` or `req+0x0c` is `1`. The step-*down* chain is visible directly
+(`LOUT_HP → CLOSE_WAIT`, `HP_POP → MIX → DAC_LIN → DA_CLK → DA → SLP`); the step-up transitions go
+through `0x80a354b6` / `0x80a355e0`, not yet read.
+
+**`PWR_S` power-up, read by hand** (one step per tick, step counter `req+0x5c`):
+
+| Step | Action |
+|---|---|
+| 0 | `0x40608c08 \|= 0x10` - **codec power** (`0x80a3221a`; the address is computed as `0x40608c14 − 0xc`) |
+| 1 | unless `*0x8177b854` (a global "already initialised" flag): pulse `0x40608c14` bits `0x3100` (set, ~10-iteration busy wait, clear), then pulse **AON reset register** bits 18-19 (`0x402e1008` = `0x80000`, `0x40000`; wait; `0x402e2008` = same) - `0x80a3219e`; wait 5 ticks |
+| 2 | AON enable gate (`0x402e1000 = 0x60000`), `0x40000014 \|= 0x8` (`0x80a3218c`); `fs_setting` (`0x80a31a40`, contains `sleep(12)`); **`analog_power(1)`** (`0x80a32134`); wait 5 ticks |
+| 3 | mark powered, `→ SLP_S` |
+
+Power-down: `analog_power(0)`, then `→ OFF_S` (the `0x40608c08` off-branch is a no-op).
+
+- AON APB register `+0x8` is the **reset** register: recovery's keypad code (from fpdoom) pulses its own
+  bit there through the same aliases with the comment `/* reset */`. So the codec has an enable (reg
+  `+0x0` bits 17-18) and a reset (reg `+0x8` bits 18-19).
+- `analog_power(1)` = `0x80a36bfa(1)`, `0x80a34472(1)`, `0x80a31f4c()`, tail `0x80a31a2e`; off =
+  `0x80a34472(0)`, `0x80a36bfa(0)`. Not yet expanded.
+- The output enables appear in `LOUT_HP_S` (`0x80a3686e`: set `0x40608724` bit `0x2`, write `0x40608708`,
+  set `0x40608728` bit `0x80`, set `0x40608724` bit `0x20`, …) - candidates, not yet read by hand.
+
+**Tool limit.** `codecstates.py` walks a callee linearly, so both sides of an `if (on)` appear: e.g.
+`analog_power(1)` and `analog_power(0)` print the same superset. Anything feeding hardware must be read
+by hand first, as `PWR_S` was above.
+
+**Correction to the retraction section.** It said no anchored audio code touches `0x40608c08`. Wrong:
+`PWR_S` sets **bit `0x10`** there, through an address computed from `0x40608c14`, which no literal scan
+could see. What stands is narrower: bits `0x40` / `0x80` are not audio. Also explained now: bit
+`0x200` is set by recovery's own backlight init (fpdoom's, `adi_or(0x40608c08, 0x200)` in
+`recovery/hw.c`), so it belongs to the backlight path.
+
 ### Next steps
 
 1. **Read, don't write: confirm the enable gate.** ⏳ Implemented in mocor recovery v0.4.1: Phone info
@@ -947,8 +1016,12 @@ way to drive it - it cannot disturb the other bits in that register.
      the driver programs.
    - Not shown: the block was deliberately never read with the gate *off* (stall risk), so this proves it
      works with the gate on, not that the gate is strictly required for reads.
-3. Read the playback-path state handlers (`DA_CLK_S` … `LOUT_HP_S`) to get the order and values for
-   the analog banks at `0x40608700` / `0x40608800`.
+3. ✅ State machine, handler table and `PWR_S` power-up mapped (above). ⏳ Next: expand
+   `analog_power(1)` and the step-up transitions (`0x80a354b6`, `0x80a355e0`) by hand, then the
+   `LOUT_HP_S` output enables.
+   ⏳ mocor recovery v0.5.1 adds **Advanced › Analog codec dump** (read only): `0x40608700`-`77c`,
+   `0x40608800`-`83c`, `0x40608c00`-`c14`, 16-bit, through a new bounded `adi_read_to()` (the existing
+   `adi_read()` waits forever). Gives the cold, codec-off state to compare against the sequence.
 4. Then a square wave out of the speaker. Read and log every register before writing any of them, and
    do not write a bit whose owner is unidentified: on this chip the same analog-die block holds the
    backlight, the regulators, an RF path and the watchdog's enable.

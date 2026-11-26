@@ -16,6 +16,7 @@ power-on (`tools/bootmenu/hook.S`). It can also be started over USB without flas
 | Phone info | Chip id, display panel id, boot0's key scan, the DRAM size once Memory test has run, and AON APB register 0 as boot0 left it (`aud` = bits 17-18, the audio codec's enable gate; read once at startup, before any of our init, never written). |
 | Advanced › Memory test | Measures the DRAM size by looking for address aliasing (see below). Writes nothing persistent. |
 | Advanced › Audio gate probe | Asks first. Sets AON APB register 0 bits 17-18 (the audio codec's enable gate) through the SET alias `0x402e1000`, as the stock codec driver does, reads the codec's AP-side block `0x40000000`-`0x4000003c` with data aborts caught, then clears only the bits it set through the CLR alias `0x402e2000`. Shows the register before / on / after and the 16 words. No flash, NV or PMIC writes. A bus stall can't be caught: if the phone freezes, take the battery out - nothing persistent has changed. |
+| Advanced › Analog codec dump | Read only. The audio codec's analog-die registers - `0x40608700`-`0x4060877c`, `0x40608800`-`0x4060883c` and the enable/reset registers `0x40608c00`-`0x40608c14` - 16-bit, four per row, OK / Down for the next page. Uses a bounded ADI read (`adi_read_to()`, ~3 ms) and shows `----` for a read that doesn't complete. |
 | Advanced › Key test | Shows each key's hardware code and keymap value. |
 
 ## Memory test

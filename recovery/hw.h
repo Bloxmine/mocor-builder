@@ -31,6 +31,7 @@ void free(void *p);
 uint32_t timer_ms(void);
 void wait_ms(uint32_t ms);
 uint32_t adi_read(uint32_t addr);
+int adi_read_to(uint32_t addr, uint32_t *val);	/* bounded (~3 ms): 0 ok, -1 timeout */
 void adi_write(uint32_t addr, uint32_t val);
 
 void chip_init(void);
