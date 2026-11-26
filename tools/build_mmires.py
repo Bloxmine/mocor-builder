@@ -131,6 +131,10 @@ def main():
     used_blocks = (len(new) + BLOCK - 1) // BLOCK
     image = new + b"\xff" * (used_blocks * BLOCK - len(new))
     report.append(f"new container: {len(new)} bytes ({used_blocks} of {PARTITION_SIZE // BLOCK} blocks)")
+    # MMIRes = blocks 445..636; blocks 605..636 hold the boot-menu payload (tools/boot_payload.py)
+    if used_blocks > 605 - 445:
+        sys.exit(f"theme too big: {used_blocks} blocks reaches block {445 + used_blocks - 1}; blocks 605..636 "
+                 f"are reserved for the boot-menu payload (max {605 - 445} blocks)")
 
     # verification: parse the result again and decode every image
     c2 = SresContainer(image + b"\xff" * (PARTITION_SIZE - len(image)))

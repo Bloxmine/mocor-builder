@@ -378,7 +378,43 @@ The real main menu is defined in the MMI app, not in the resources:
 - **fpdoom runs on the 235 (verified 2026-11-26, over USB):** `flashtest/stepG_fpdoom_usb.sh` loads `usb_t117/retris.bin` with spd_dump and serves it with `libc_server`, and Retris runs.
   - Display: SPI1 with `--spi_mode 1`. The panel reports id **`0x8181b3`** (YH7789P3), which isn't in fpdoom's UMS9117 list, so `--lcd 0x8888b6` (Nokia 3210 4G, ST7789P3) is used. Backlight: `--bl_extra rgbw=0x14`.
   - The SD attempt that "did nothing" was probably fpmenu quitting on the unknown panel. The card's `config.txt` now has these options on its first line.
-- **Payload area for a later flash boot menu:** MMIRes blocks 605–636 (4 MiB). Blocks 720–879 are partition id 8, an empty FTL area (probably the OTA download area), so not free.
+- **SD boot verified on hardware (2026-11-26)** with `*` `7` `0`, but holding three keys is awkward, so there is now a one-key route from flash (next section).
+- **Payload area:** MMIRes blocks 605–636 (4 MiB, blank in the dump; themes use about 57 of MMIRes's 192 blocks, and `build_mmires.py` refuses themes that reach block 605). Blocks 720–879 are partition id 8, an empty FTL area (probably the OTA download area), so not free.
+
+## Boot menu key: payload from flash (2026-11-26, built and checked offline)
+
+**How boot0 already reads keys.** At 0x7f10, before loading boot1, boot0 calls 0x8996, which:
+- sets up the keypad pins (0x8a20) and the keypad (0x89ca), enabling only rows/cols 0–1 (`ctrl |= 0x30300`), like the boot ROM;
+- waits 20 ms (timer 0x4023000c);
+- saves `int_raw` and `key_status` to RAM **0x1048 / 0x104c**.
+
+0x894a then looks at the press events (int_raw bits 0–3). Code byte & 0x77 == 0x10 (key **0**) means "UART mode" and 0x11 (key **3**) means "JTAG mode". It prints `boot0 UART/JTAG  mode = %d` and sets pin-control bits in 0x402a0018 (debug pin muxing). Key codes are column << 4 | row. On rows/cols 0–1 the keys are `*`=0x00 (boot ROM download), `7`=0x01, `0`=0x10, `3`=0x11. **`7` is unused by boot0** and alone means nothing to the boot ROM.
+
+**Where the hook goes.** In boot0's boot1 loader:
+- start block `movs r7,#2` (0x8018);
+- `end = (0x3ffff + blocksize)/blocksize + 2`, stored at `[sp,#0x58]` (0x8030/0x8032);
+- per page `bl 0x74e0` reads to 0x80100000 with ECC-status checks;
+- the verify gate (patched open) and `blx 0x6468`. That routine (0xbd94) cleans and disables caches and MMU, then jumps to 0x80100200.
+
+**The hook** (`tools/bootmenu/hook.S`, 64 bytes) is appended after boot0's code at **0xd740**:
+- 0x8030 (`adds r0,#2; str r0,[sp,#0x58]`) becomes `bl 0xd740`;
+- the hook redoes those two instructions;
+- if a press event with code `key` is in the saved scan, it sets `r7 = first` and `end = first + count`.
+
+The rest of the loader is unchanged, so the payload goes through the same NAND reader and ECC checks and runs at the same entry point. The hook doesn't collide with anything: boot0's scatter table (0xd29c) puts RW data at 0x0–0x10a4 (decompressed from 0xd5e8–0xd73c) and BSS at 0x10a4–0x5a10, with the stack at 0x12000. The image grows from 0x7340 to 0x7380 bytes; the size is stored at DHTB +0x30 **and** at sign header +0x10. The total with the type-0 cert is 0x7814, under the boot ROM's 32 KiB. A build without `--menu-key` still reproduces the boot0 on the phone byte for byte.
+
+**The first payload** (`tools/boot_payload.py --iram`) is a DHTB image laid out as:
+- 0x200: `bootmenu/reloc.S`, which copies the embedded image to IRAM 0x6200 and jumps to 0x6400, where the boot ROM would start it;
+- 0x400: fpdoom's `sdboot_t117.bin`.
+
+So "hold 7" runs the same SD loader as `*` `7` `0`. That loader reads `fpbin_t117/fpmain.bin` from the card; the card then needs only the files, not the boot sector. In sdboot its `bl sdram_init` (file 0x878, `00f078fd` → `movs r0,#0; nop`) is skipped, because boot0 already brought DRAM up. `init_t117()` writes the same PMU values as boot0. `--keep-sdram-init` keeps the call. `--dram IMAGE` takes an image linked for 0x80100000 instead (like boot1); that's the route for a bigger boot-menu program.
+
+**Scripts:**
+- `flashtest/stepM_prepare.sh` (offline);
+- `stepM1_bootmenu.sh` writes block 605 plus boot0 0/1 and reads them back;
+- undo: `stepM0_remove_bootmenu.sh`, the custom boot0 without the hook.
+
+Restoring the whole MMIRes (`step3_restore_original.sh`) blanks block 605 too. Then "hold 7" makes boot0 fail on that block; boot normally and re-run stepM1.
 
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 

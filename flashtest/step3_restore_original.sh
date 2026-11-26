@@ -1,5 +1,6 @@
 #!/bin/bash
 # Write the ORIGINAL resource partition (all 192 blocks, from the backup), erasing block by block. Undo for step 4.
+# Note: this also blanks blocks 605..636, the boot-menu payload; re-run ./stepM1_bootmenu.sh afterwards if you use it.
 . "$(dirname "$0")/common.sh"
 SRC="$FT/orig_mmires_192blocks.bin"
 SIZE=$(stat -c %s "$SRC"); [ "$SIZE" = 25952256 ] || { echo "unexpected size $SIZE (expected 25952256)"; exit 1; }

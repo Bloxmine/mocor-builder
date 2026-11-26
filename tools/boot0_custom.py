@@ -19,6 +19,7 @@ is broken by patching boot0's code, not by re-signing the next stages.
 usage:
   python3 -I tools/boot0_custom.py check IMAGE [--efuse-hash HEX]      # run the boot ROM check model
   python3 -I tools/boot0_custom.py build STOCK_BOOT0 KEY.pem OUT.bin [--patch skip-boot1-verify]
+        [--menu-key 7 [--menu-block 605 --menu-count 1]]   # boot menu hook, see tools/bootmenu/hook.S
 """
 import argparse, hashlib, struct, sys
 
@@ -103,7 +104,39 @@ def sign_type0(data_hash, version, key):
     return cert
 
 
-def build(stock, key, patches, version=0xffffffff):
+def thumb_bl(src, dst):
+    """encode a Thumb-2 'bl dst' placed at src"""
+    imm = dst - (src + 4)
+    if not -(1 << 24) <= imm < (1 << 24) or imm & 1:
+        raise ValueError("bl out of range")
+    s = (imm >> 24) & 1
+    i1, i2 = (imm >> 23) & 1, (imm >> 22) & 1
+    j1, j2 = (1 - i1) ^ s, (1 - i2) ^ s
+    hw1 = 0xF000 | s << 10 | (imm >> 12) & 0x3ff
+    hw2 = 0xD000 | j1 << 13 | j2 << 11 | (imm >> 1) & 0x7ff
+    return struct.pack("<HH", hw1, hw2)
+
+
+# boot menu: "bl hook" replaces 'adds r0,r0,#2; str r0,[sp,#0x58]' in boot0's boot1 loader (see bootmenu/hook.S)
+MENU_CALL = 0x8030
+MENU_CALL_ORIG = bytes.fromhex("801c1690")
+MENU_KEYS = {"7": 0x01, "0": 0x10, "3": 0x11}     # boot0 scans rows/cols 0-1 only; * = boot ROM download mode
+
+
+def menu_hook(hook_addr, key_code, first, count):
+    import armasm, os
+    code, syms = armasm.assemble(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bootmenu", "hook.S"))
+    code = bytearray(code)
+    p = syms["params"]
+    if struct.unpack_from("<I", code, p)[0] != 0x1048:
+        raise ValueError("hook.S params layout changed")
+    struct.pack_into("<III", code, p + 4, key_code, first, count)
+    return bytes(code), thumb_bl(MENU_CALL, hook_addr | 0)
+
+
+def build(stock, key, patches, version=0xffffffff, menu=None):
+    """menu = (key code, first block, block count) adds the boot-menu hook: with that key held at power-on,
+    boot0 loads blocks first..first+count-1 instead of boot1 (to 0x80100000, entry 0x80100200)."""
     size = struct.unpack_from("<I", stock, 0x30)[0]
     data = bytearray(stock[HDR:HDR + size])
     applied = []
@@ -114,12 +147,31 @@ def build(stock, key, patches, version=0xffffffff):
             raise ValueError(f"patch {name}: unexpected bytes at {off:#x} - different boot0, refusing")
         data[o:o + len(new)] = new
         applied.append(desc)
+    if menu:
+        if "skip-boot1-verify" not in patches:
+            raise ValueError("the boot menu needs skip-boot1-verify (the payload is not signed)")
+        o = MENU_CALL - BASE - HDR
+        if bytes(data[o:o + 4]) != MENU_CALL_ORIG:
+            raise ValueError(f"boot menu: unexpected bytes at {MENU_CALL:#x} - different boot0, refusing")
+        data += b"\0" * (-len(data) % 4)
+        hook_addr = BASE + HDR + len(data)
+        code, bl = menu_hook(hook_addr, *menu)
+        data += code
+        data[o:o + 4] = bl
+        applied.append(f"boot menu: key code {menu[0]:#04x} -> blocks {menu[1]}..{menu[1] + menu[2] - 1} "
+                       f"(hook at {hook_addr:#x}, called from {MENU_CALL:#x})")
+    new_size = len(data)
+    hdr = bytearray(stock[:HDR])
+    struct.pack_into("<I", hdr, 0x30, new_size)
     sh = bytearray(stock[HDR + size:HDR + size + 0x60])
-    cert_off = HDR + size + 0x60
+    if struct.unpack_from("<Q", sh, 0x10)[0] != size:
+        raise ValueError("sign header layout unexpected")
+    struct.pack_into("<Q", sh, 0x10, new_size)
+    cert_off = HDR + new_size + 0x60
     cert = sign_type0(hashlib.sha256(bytes(data)).digest(), version, key)
     struct.pack_into("<QQ", sh, 0x20, len(cert), 0)
     struct.pack_into("<Q", sh, 0x28, cert_off)
-    img = bytes(stock[:HDR]) + bytes(data) + bytes(sh) + cert
+    img = bytes(hdr) + bytes(data) + bytes(sh) + cert
     if len(img) > LOAD_LIMIT:
         raise ValueError(f"image is {len(img):#x} bytes, the boot ROM loads only {LOAD_LIMIT:#x}")
     return img, applied
@@ -131,6 +183,8 @@ def main():
     c = sub.add_parser("check"); c.add_argument("image"); c.add_argument("--efuse-hash")
     b = sub.add_parser("build"); b.add_argument("stock"); b.add_argument("key"); b.add_argument("out")
     b.add_argument("--patch", action="append", default=[], choices=sorted(PATCHES))
+    b.add_argument("--menu-key", choices=sorted(MENU_KEYS), help="add the boot menu hook with this key")
+    b.add_argument("--menu-block", type=int, default=605); b.add_argument("--menu-count", type=int, default=1)
     a = ap.parse_args()
     if a.cmd == "check":
         ok, why = brom_check(open(a.image, "rb").read(), bytes.fromhex(a.efuse_hash) if a.efuse_hash else None)
@@ -138,7 +192,8 @@ def main():
         sys.exit(0 if ok else 1)
     from cryptography.hazmat.primitives import serialization
     key = serialization.load_pem_private_key(open(a.key, "rb").read(), password=None)
-    img, applied = build(open(a.stock, "rb").read(), key, a.patch)
+    menu = (MENU_KEYS[a.menu_key], a.menu_block, a.menu_count) if a.menu_key else None
+    img, applied = build(open(a.stock, "rb").read(), key, a.patch, menu=menu)
     open(a.out, "wb").write(img)
     for d in applied:
         print("patched:", d)

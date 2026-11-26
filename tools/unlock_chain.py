@@ -11,6 +11,7 @@ Every patch checks the original bytes first; output = raw NAND blocks (2048 + 64
 plus the original blocks from the dump, for the undo.
 
 usage: python3 -I tools/unlock_chain.py dump/nand_raw.bin keys/boot0_rsa2048.pem OUT_DIR [--stage boot0|boot1|kernel ...]
+       [--menu-key 7 --menu-block 605 --menu-count 1]     (boot0 with the boot-menu hook)
 """
 import argparse, os, struct, sys
 
@@ -58,6 +59,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("nand"); ap.add_argument("key"); ap.add_argument("out")
     ap.add_argument("--stage", action="append", choices=["boot0", "boot1", "kernel"])
+    ap.add_argument("--menu-key", choices=sorted(boot0_custom.MENU_KEYS),
+                    help="boot0 boot menu: with this key held at power-on, load the payload (tools/boot_payload.py)")
+    ap.add_argument("--menu-block", type=int, default=605); ap.add_argument("--menu-count", type=int, default=1)
     a = ap.parse_args()
     stages = a.stage or ["boot0", "boot1", "kernel"]
     nand = open(a.nand, "rb").read()
@@ -69,7 +73,8 @@ def main():
         stock = nand[:BLOCK]
         size = struct.unpack_from("<I", stock, 0x30)[0]
         total = 0x200 + size + 0x60 + 0x254          # stock image incl. its type-1 cert
-        img, applied = boot0_custom.build(stock[:total], key, ["skip-boot1-verify"])
+        menu = (boot0_custom.MENU_KEYS[a.menu_key], a.menu_block, a.menu_count) if a.menu_key else None
+        img, applied = boot0_custom.build(stock[:total], key, ["skip-boot1-verify"], menu=menu)
         ok, why = boot0_custom.brom_check(img)
         if not ok:
             raise SystemExit("custom boot0 fails the boot ROM model: " + why)
