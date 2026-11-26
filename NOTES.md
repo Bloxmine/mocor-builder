@@ -449,6 +449,29 @@ Pitfalls found on the way:
 
 Tools that helped: the on-screen SD command trace, the crash screen (VBAR vectors), and the PC harness `recovery/test/fat_sim.c`.
 
+## Download mode: how the boot ROM enters it (2026-11-26, research)
+
+Goal: a "USB download mode" entry in mocor recovery, so you don't hold `*` while plugging in. Mapped from `research/brom.bin`.
+
+Reset (`0xffff0000`) sets registers to 0, sets `sp`, then `bl 0xffff1fb6`:
+- reads `*(0x402e002c)`, tests **bit 5**; if set, returns `*(0x402e3110)` (a warm-boot vector), else `0xffffffff`.
+- back in reset: `cmp r0, 0xffffffff; bxne r0` — so a non-`-1` value is **jumped to**, before any clock/USB init. This is an AON warm-boot hook, not download by itself.
+
+`main` (`0xffff2090`) then: enables a clock bit, runs init (`0xffff22d0`, `0xffff2226`), and chooses the boot source:
+- **key check** `0xffff2410`: reads the keypad-scan copies in IRAM (`0x2010`, `0x2028`); if the download combo (`*` = matrix (0,0)) is held, it forces the USB path first.
+- **strap** `0xffff2462`: `*(0x402e002c) & 3`; `==1` -> index 0 -> **USB download** (`0xffff201e`); otherwise index 1 -> **boot from NAND** (`0xffff2050`).
+- dispatch: `table[idx]()` where the runtime table is `{0xffff201f (download), 0xffff2051 (NAND)}`.
+
+The USB download entry `0xffff201e` runs the FDL receive loop `0xffff1ef0` (load to IRAM `0x6200`, verify the `DHTB` header — magic `0x42544844` at brom `0x5288` — then exec at `+0x200`). It assumes `main`'s init already ran, so it is **not** safe to jump to in isolation from our payload (clocks/USB may be unset).
+
+**So a clean software trigger would be one of:**
+1. `*(0x402e002c) & 3 = 1` then jump to `main` (`0xffff2090`), which does full init and then takes the download path. Needs the low 2 bits of AON `0x402e002c` to be **writable and reset-persistent** - unconfirmed; the UMS9117 AON_APB map isn't in hand, and this register also carries the strap the normal boot relies on.
+2. The warm-boot vector (`0x402e002c` bit 5 + `0x402e3110`): jumps too early (before init), so it would mean re-implementing the BROM's USB/clock bring-up - fragile.
+
+**Decision:** not implemented blind. Poking AON/strap/PMIC registers is the one change class that could misbehave in a way our flash guards don't cover, and it needs a hardware probe first. **Safe next step:** a read-back probe (write `1` to `0x402e002c` low bits, read it back, never reset) to learn whether the bits stick; only if they do is route (1) viable. Until then, `*` + plug-in (already working) is the way into download mode, and mocor recovery's own **Reboot** returns to normal boot.
+
+(This is a feature-phone MOCOR RTOS, not Linux: the `AUTODLOADER` string in the kernel is a diag-channel command, not an Android-style reboot-reason path.)
+
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 
 The FTL area (NAND `0xfa0000`–`0x19a0000`, blocks 125–204) is managed by Spreadtrum's **VSM** (`vsm.c`, `vsm_area.c`, `vbm` in the kernel).
