@@ -135,16 +135,16 @@ The kernel contains `TF_Load`/`WFOTA_Load`, which installs `.pac` partitions ("D
 | NV defaults (ringtone slot, volumes, APNs) | ⏳ factory NV image format solved (`{u16 id, u16 len}` records at 0x80000 / 0x1a0000; menu = item 0x2a8). The runtime copy lives in the FTL, and writing it is still out of scope (IMEI, calibration). |
 | Removing apps / menu changes | ✅ hardware-verified through the phone's own NV settings (items 0xca0 + 0x2a8, `tools/nv_menu.py`): hide, reorder, add built-in apps. Theme Studio's Main menu editor. No code is changed (the app code is signed). |
 | Native programs over USB (fpdoom) | ⏳ ready to try on hardware; no flashing needed |
-| App loader + SDK (+ Lua/MicroPython) | ⏳ unblocked: the boot chain is open on hardware (custom boot0 signed with our own key, boot1/kernel checks skipped). Boot-menu key done (offline-checked): holding `7` at power-on loads a payload from flash (blocks 605+). Next: the recovery menu below. |
+| App loader + SDK (+ Lua/MicroPython) | ⏳ unblocked: the boot chain is open on hardware (custom boot0 signed with our own key, boot1/kernel checks skipped). Boot-menu key done (offline-checked): holding `0` at power-on loads a payload from flash (blocks 605+). Next: the recovery menu below. |
 | Java (J2ME) | ✗ no JVM in the firmware; not planned |
 
-## Recovery-style boot menu ("hold 7 at power-on")
+## Recovery-style boot menu ("hold 0 at power-on")
 
 Goal: a recovery menu in the style of the classic Android custom recoveries. A text list on a dark screen, a title bar and a highlighted row, moved with Up/Down, chosen with the centre key, Back with the right soft key, and a log area at the bottom. It's our own design and name; nothing is copied.
 
 | Step | What | State |
 |---|---|---|
-| 1 | boot0 hook: key `7` held → load blocks 605.. instead of boot1 (`tools/bootmenu/hook.S`) | ✅ built, boot ROM model OK; hardware test pending (`stepM1`) |
+| 1 | boot0 hook: key `0` held → load blocks 605.. instead of boot1 (`tools/bootmenu/hook.S`) | ✅ built, boot ROM model OK; hardware test pending (`stepM1`) |
 | 2 | First payload: fpdoom's SD loader run from flash (games from the SD card with one key) | ✅ built; hardware test pending |
 | 3 | The menu program, a `--dram` payload linked at 0x80100000. Display, keypad and SD/FAT come from fpdoom's public-domain UMS9117 code (LCD 0x8181b3 handled as ST7789P3); NAND comes from our loader (`loader/t117_fdl/nand.c`). | next |
 | 4 | Entries: **Boot normally** (load boot1, blocks 2–3, and jump, as boot0 does) · **Run from SD card** › (fpbin list) · **Backup to SD** › (boot chain, MMIRes, NV area, with a hash file) · **Install from SD** › (themes = MMIRes images; later our own signed-by-you package format with a manifest and hashes) · **Advanced** › (USB download mode, phone info: chip/NAND id, secure-boot fuse state, battery; key test) · **Power off** | planned |

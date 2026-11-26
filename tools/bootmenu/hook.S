@@ -8,9 +8,11 @@
 @
 @ Before that, boot0 (0x7f10 -> 0x894a) scans the keypad (rows/cols 0-1 only, the same lines the boot ROM
 @ uses) and keeps the raw result in RAM: [0x1048] = int_raw, [0x104c] = key_status. A press event in slot i
-@ is int_raw bit i (0..3); its key code is byte i of key_status, & 0x77 (bits 4-6 column, 0-2 row).
-@ Stock boot0 uses code 0x10 (key 0) for "UART mode" and 0x11 (key 3) for "JTAG mode"; the boot ROM uses
-@ 0x00 (key *) for download mode. Default menu key: 0x01 (key 7, column 0 row 1), unused by both.
+@ is int_raw bit i (0..3); its key code is byte i of key_status, & 0x77. Note fpdoom transposes keymap.bin
+@ (dest[j*8+i] = keymap[i*8+j]), so keymap index 1 (key 7) is code 0x10 and index 8 (key 0) is code 0x01.
+@ Stock boot0 uses code 0x10 (key 7) for "UART mode" and 0x11 (key 3) for "JTAG mode"; the boot ROM uses
+@ 0x00 (key *) for download mode. Default menu key: 0x01 (key 0), unused by both (hardware-verified 2026-11-26:
+@ holding 7 did nothing, i.e. it is not 0x01).
 @
 @ If the key is held: start block = PARAM_FIRST, end = PARAM_FIRST + PARAM_COUNT, i.e. the payload is
 @ loaded instead of boot1, exactly the same way (same NAND reader, same ECC checks, same entry point).
@@ -49,6 +51,6 @@ done:	pop	{r4, r5}
 	.p2align 2
 params:					@ patched by tools/boot0_custom.py
 	.word	0x1048			@ boot0's saved keypad scan
-	.word	0x01			@ key code (0x01 = key 7)
+	.word	0x01			@ key code (0x01 = key 0)
 	.word	605			@ first block
 	.word	1			@ block count

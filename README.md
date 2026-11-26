@@ -23,7 +23,7 @@ Everything is built and previewed on your computer, then written to the phone ov
 | Writing themes to the phone | ✅ tested on hardware |
 | Main menu: hide, reorder, add apps | ✅ tested on hardware, through the phone's own settings (NV) |
 | Running unsigned code | ✅ tested on hardware: the boot ROM accepts a boot0 signed with *your own* key (a type-0 certificate weakness); boot1 and kernel are patched to skip their checks. See NOTES.md, "Boot chain". |
-| Boot menu key | 🧪 built: hold `7` at power-on to run a payload from flash instead of the phone OS (first payload: fpdoom from the SD card). A recovery-style menu is next (PLAN.md). |
+| Boot menu key | 🧪 built: hold `0` at power-on to run a payload from flash instead of the phone OS (first payload: fpdoom from the SD card). A recovery-style menu is next (PLAN.md). |
 
 ## Theme Studio
 
@@ -105,7 +105,7 @@ The scripts in `flashtest/` each run one `spd_dump` session, then verify by read
 | `stepN1_read_nv.sh` + `stepN2_nv_menu.sh [menu.json\|--stock]` | Changes the main menu (fresh read first; don't boot in between). |
 | `stepS_survey.sh`, `stepD_diag.sh`, `stepE_efuse.sh` | Read-only checks: compare with your backup, NAND diagnostics, eFuse dump. |
 | `stepB_prepare.sh` + `stepB1`/`stepB2` | Opens the boot chain: boot0 re-signed with your key, boot1/kernel checks skipped. Undo: `stepB0_restore_boot.sh`. |
-| `stepM_prepare.sh` + `stepM1_bootmenu.sh` | Boot menu key (`7`) and its payload. Undo: `stepM0_remove_bootmenu.sh`. |
+| `stepM_prepare.sh` + `stepM1_bootmenu.sh` | Boot menu key (`0`) and its payload. Undo: `stepM0_remove_bootmenu.sh`. |
 
 The write loader only accepts the resource and app partitions, plus append-only writes in the NV area; it refuses everything else. Before running a write script, `flashtest/common.sh` must point at your loader and `spd_dump`.
 

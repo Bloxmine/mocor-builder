@@ -388,7 +388,7 @@ The real main menu is defined in the MMI app, not in the resources:
 - waits 20 ms (timer 0x4023000c);
 - saves `int_raw` and `key_status` to RAM **0x1048 / 0x104c**.
 
-0x894a then looks at the press events (int_raw bits 0–3). Code byte & 0x77 == 0x10 (key **0**) means "UART mode" and 0x11 (key **3**) means "JTAG mode". It prints `boot0 UART/JTAG  mode = %d` and sets pin-control bits in 0x402a0018 (debug pin muxing). Key codes are column << 4 | row. On rows/cols 0–1 the keys are `*`=0x00 (boot ROM download), `7`=0x01, `0`=0x10, `3`=0x11. **`7` is unused by boot0** and alone means nothing to the boot ROM.
+0x894a then looks at the press events (int_raw bits 0–3). Code byte & 0x77 == 0x10 (key **7**) means "UART mode" and 0x11 (key **3**) means "JTAG mode". It prints `boot0 UART/JTAG  mode = %d` and sets pin-control bits in 0x402a0018 (debug pin muxing). On rows/cols 0–1 the keys are `*`=0x00 (boot ROM download), `0`=0x01, `7`=0x10, `3`=0x11. fpdoom transposes `keymap.bin` (`dest[j*8+i] = keymap[i*8+j]`, so keymap index 1 = `7` is code 0x10). I first read it the other way round, and holding `7` did nothing on hardware. **`0` is unused by boot0** and alone means nothing to the boot ROM.
 
 **Where the hook goes.** In boot0's boot1 loader:
 - start block `movs r7,#2` (0x8018);
@@ -407,14 +407,14 @@ The rest of the loader is unchanged, so the payload goes through the same NAND r
 - 0x200: `bootmenu/reloc.S`, which copies the embedded image to IRAM 0x6200 and jumps to 0x6400, where the boot ROM would start it;
 - 0x400: fpdoom's `sdboot_t117.bin`.
 
-So "hold 7" runs the same SD loader as `*` `7` `0`. That loader reads `fpbin_t117/fpmain.bin` from the card; the card then needs only the files, not the boot sector. In sdboot its `bl sdram_init` (file 0x878, `00f078fd` → `movs r0,#0; nop`) is skipped, because boot0 already brought DRAM up. `init_t117()` writes the same PMU values as boot0. `--keep-sdram-init` keeps the call. `--dram IMAGE` takes an image linked for 0x80100000 instead (like boot1); that's the route for a bigger boot-menu program.
+So "hold 0" runs the same SD loader as `*` `7` `0`. That loader reads `fpbin_t117/fpmain.bin` from the card; the card then needs only the files, not the boot sector. In sdboot its `bl sdram_init` (file 0x878, `00f078fd` → `movs r0,#0; nop`) is skipped, because boot0 already brought DRAM up. `init_t117()` writes the same PMU values as boot0. `--keep-sdram-init` keeps the call. `--dram IMAGE` takes an image linked for 0x80100000 instead (like boot1); that's the route for a bigger boot-menu program.
 
 **Scripts:**
 - `flashtest/stepM_prepare.sh` (offline);
 - `stepM1_bootmenu.sh` writes block 605 plus boot0 0/1 and reads them back;
 - undo: `stepM0_remove_bootmenu.sh`, the custom boot0 without the hook.
 
-Restoring the whole MMIRes (`step3_restore_original.sh`) blanks block 605 too. Then "hold 7" makes boot0 fail on that block; boot normally and re-run stepM1.
+Restoring the whole MMIRes (`step3_restore_original.sh`) blanks block 605 too. Then "hold 0" makes boot0 fail on that block; boot normally and re-run stepM1.
 
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 

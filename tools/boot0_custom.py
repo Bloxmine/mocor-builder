@@ -19,7 +19,7 @@ is broken by patching boot0's code, not by re-signing the next stages.
 usage:
   python3 -I tools/boot0_custom.py check IMAGE [--efuse-hash HEX]      # run the boot ROM check model
   python3 -I tools/boot0_custom.py build STOCK_BOOT0 KEY.pem OUT.bin [--patch skip-boot1-verify]
-        [--menu-key 7 [--menu-block 605 --menu-count 1]]   # boot menu hook, see tools/bootmenu/hook.S
+        [--menu-key 0 [--menu-block 605 --menu-count 1]]   # boot menu hook, see tools/bootmenu/hook.S
 """
 import argparse, hashlib, struct, sys
 
@@ -120,7 +120,7 @@ def thumb_bl(src, dst):
 # boot menu: "bl hook" replaces 'adds r0,r0,#2; str r0,[sp,#0x58]' in boot0's boot1 loader (see bootmenu/hook.S)
 MENU_CALL = 0x8030
 MENU_CALL_ORIG = bytes.fromhex("801c1690")
-MENU_KEYS = {"7": 0x01, "0": 0x10, "3": 0x11}     # boot0 scans rows/cols 0-1 only; * = boot ROM download mode
+MENU_KEYS = {"0": 0x01, "7": 0x10, "3": 0x11}     # boot0 scans rows/cols 0-1 only; * = boot ROM download mode
 
 
 def menu_hook(hook_addr, key_code, first, count):

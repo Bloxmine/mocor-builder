@@ -11,7 +11,7 @@ Every patch checks the original bytes first; output = raw NAND blocks (2048 + 64
 plus the original blocks from the dump, for the undo.
 
 usage: python3 -I tools/unlock_chain.py dump/nand_raw.bin keys/boot0_rsa2048.pem OUT_DIR [--stage boot0|boot1|kernel ...]
-       [--menu-key 7 --menu-block 605 --menu-count 1]     (boot0 with the boot-menu hook)
+       [--menu-key 0 --menu-block 605 --menu-count 1]     (boot0 with the boot-menu hook)
 """
 import argparse, os, struct, sys
 
