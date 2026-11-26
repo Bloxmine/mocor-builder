@@ -9,6 +9,7 @@ boot0 loads the blocks to 0x80100000 and jumps to 0x80100200 (ARM, MMU/caches of
                  starts it there, as the boot ROM would.
                  For sdboot_t117.bin the DRAM init call is skipped (boot0 already did it; running the LPDDR
                  bring-up twice could hang) unless --keep-sdram-init.
+  --blink N      diagnostic: flash the LCD backlight N times before starting the IRAM image.
   --dram IMAGE   an image linked for 0x80100000 with a DHTB header, entry at +0x200 (like boot1). Used as is.
 
 Output: raw NAND block files (2048 + 64 per page, static-partition spare with BCH), one per block, plus
@@ -36,7 +37,7 @@ def dhtb(body):
     return bytes(hdr) + body
 
 
-def iram_payload(img, keep_sdram=False):
+def iram_payload(img, keep_sdram=False, blink=0):
     if img[:4] != b"DHTB":
         raise SystemExit("IRAM image has no DHTB header")
     if len(img) > IRAM_MAX:
@@ -49,10 +50,12 @@ def iram_payload(img, keep_sdram=False):
         notes.append(f"sdboot: DRAM init call at {0x6200 + off:#x} skipped (boot0 already initialised DRAM)")
     img += b"\0" * (-len(img) % 4)
     code, syms = armasm.assemble(os.path.join(HERE, "bootmenu", "reloc.S"))
-    if syms["length"] != 0x1fc or len(code) != 0x200:
+    if syms["length"] != 0x1fc or syms["blinks"] != 0x1f8 or len(code) != 0x200:
         raise SystemExit("reloc.S layout changed")
     code = bytearray(code)
-    struct.pack_into("<I", code, 0x1fc, len(img))
+    struct.pack_into("<II", code, 0x1f8, blink, len(img))
+    if blink:
+        notes.append(f"diagnostic: the backlight flashes {blink} times before the image starts")
     notes.append(f"relocator: {len(img):#x} bytes -> 0x6200, entry 0x6400")
     return dhtb(bytes(code) + bytes(img)), notes
 
@@ -64,9 +67,10 @@ def main():
     ap.add_argument("out"); ap.add_argument("--block", type=int, default=FIRST)
     ap.add_argument("--max-blocks", type=int, default=LAST - FIRST + 1)
     ap.add_argument("--keep-sdram-init", action="store_true")
+    ap.add_argument("--blink", type=int, default=0, help="diagnostic: flash the backlight N times first (--iram)")
     a = ap.parse_args()
     if a.iram:
-        payload, notes = iram_payload(open(a.iram, "rb").read(), a.keep_sdram_init)
+        payload, notes = iram_payload(open(a.iram, "rb").read(), a.keep_sdram_init, a.blink)
     else:
         payload = open(a.dram, "rb").read()
         if payload[:4] != b"DHTB":
