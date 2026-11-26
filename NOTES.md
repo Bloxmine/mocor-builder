@@ -921,7 +921,32 @@ way to drive it - it cannot disturb the other bits in that register.
    ⏳ Implemented as mocor recovery v0.5 "Advanced › Audio gate probe": SET alias
    (`0x402e1000 = 0x60000 & ~before`), 1 ms, read `0x40000000`-`0x4000003c` under `mem_guarded()`, CLR
    alias with the same mask, and the register shown before / on / after. Disassembly checked: those two
-   alias stores are the only hardware writes in the path. Awaiting a hardware run.
+   alias stores are the only hardware writes in the path.
+   ✅ **On hardware (2026-11-26):**
+
+   ```
+   AON before 0xf411e500 aud 0      boot value 0xf411e400 + 0x100 (recovery's keypad_init, same alias)
+   AON on     0xf417e500 aud 3      exactly +0x60000: bits 17-18 and nothing else
+   AON after  0xf411e500 aud 0      restored exactly
+   Read 16 words, no abort          and no stall
+   ```
+
+   | Offset | Value | | Offset | Value | | Offset | Value | | Offset | Value |
+   |---|---|---|---|---|---|---|---|---|---|---|
+   | `+0x00` | `0` | | `+0x10` | **`0x100`** | | `+0x20` | `0` (status: idle) | | `+0x30` | `0` |
+   | `+0x04` | `0` | | `+0x14` | **`0x8`** | | `+0x24` | `0` | | `+0x34` | `0x18` |
+   | `+0x08` | `0x780` | | `+0x18` | `0` | | `+0x28` | `0` | | `+0x38` | `0` |
+   | `+0x0c` | `0x83f0` | | `+0x1c` | `0x120` | | `+0x2c` | `0x3` | | `+0x3c` | `0` |
+
+   - **The SET / CLR alias semantics are confirmed on hardware**, and every bit in AON reg 0 that this
+     project touches is now accounted for.
+   - **The block is live**: varied values, not all-0 or all-`ffffffff`.
+   - **Fingerprint:** `+0x10 = 0x100` and `+0x14 = 0x8` are exactly what the stock driver's init at
+     `0x80a36b62` writes (`movw r1,#0x100; str r1,[P,#0x10]; movs r1,#8; str r1,[P,#0x14]`). Two specific
+     non-zero values at the two offsets the driver initialises: strong evidence `0x40000000` is the block
+     the driver programs.
+   - Not shown: the block was deliberately never read with the gate *off* (stall risk), so this proves it
+     works with the gate on, not that the gate is strictly required for reads.
 3. Read the playback-path state handlers (`DA_CLK_S` … `LOUT_HP_S`) to get the order and values for
    the analog banks at `0x40608700` / `0x40608800`.
 4. Then a square wave out of the speaker. Read and log every register before writing any of them, and
