@@ -722,7 +722,8 @@ the code touching it is anchored by an audio source-file or identifier string.**
 | `0x40608e24` | TEST `0x200` | +`0x2d8` (VBC) | high |
 | `0x40608c00` | read | +`0x38e` (VBC) **and** +`0xb96` (sc2720) | high — two independent anchors |
 | `0x4060804c` | SET `0x9` | +`0x14c` (VBC) | plausible, same TU |
-| `0x40608700`, `0x40608800`, `0x40608d34` | read | +`0xbe8`…+`0xd86` (sc2720 state) | plausible, same TU |
+| `0x40608700`, `0x40608800` | read | +`0xbe8`…+`0xd86` (sc2720 state) | **certain** - codec bank bases (see codec state below) |
+| `0x40608d34` | read | +`0xba8` (sc2720 state) | **not audio** - vddusb voltage register |
 
 So `0x40608e24` is the VBC-side control/status register, and `0x40608c00` a status register read from
 both audio paths. Everything else is a candidate, not a finding.
@@ -738,8 +739,8 @@ I picked for its register density and labelled "codec-b" without anchoring it. C
 - its argument is bounds-checked to `6000`–`9700` and clamped to 18 steps — **millivolts**, and one of
   its helpers (`0x80ddbb3a`) enables an analog block and reads a 9-bit value.
 
-That is a **charger / ADC path, not audio.** No anchored audio code touches `0x40608c08` at all, so
-**which bit enables the audio block is still unknown.**
+That is an ADC / analog measurement path, not audio. No anchored audio code touches `0x40608c08` at all.
+**Update:** the real enable gate was found later, in AON APB register 0 - see "The audio enable gate" below.
 
 What survives from that work, because it is independent of the mislabelled block:
 - the accessor pattern and the two ADI entry points above;
@@ -793,48 +794,130 @@ unproven; what is solid is only that neither is audio.
 
 **New attributed register:** `0x40608c14`, one hop from the `chip_drv/…/ana/sc2720/…` anchor.
 
-### Where this stops: the codec is driven from RW data
+### The kernel's scatter table and compressed RW data (2026-11-26, `research/scatter.py`)
 
-Scanning for register scripts finds a plausible `{reg, value}` init table, twice over:
+The kernel carries an armlink `Region$$Table` of `{load, exec, size, handler}` records — the same format
+as boot0's at `0xd29c` — at file **`0xb7fc14`–`0xb7fcc4`**, referenced from `__scatterload` (file
+`0x317dae`, `0x317f26`). Three handlers: `0x81451d88` decompress, `0x81451dec` copy, `0x81451e08` zero.
+
+| Load (image) | Exec (RAM) | Size | Handler |
+|---|---|---|---|
+| `0x815af270` (file `0xba9470`) | `0x81750000`–`0x817cedf8` | `0x7edf8` | **decompress** (RW data) |
+| `0x815e0f74` | IRAM `0x0`–`0x176c` | `0x176c` | copy |
+| `0x815e26e0` | IRAM `0x176c`–`0x1838` | `0xcc` | copy |
+| — | `0x80000000`, `0x80874000`, `0x8087a000`, `0x8088a000`, `0x81650000` | various | zero |
+| — | `0x817cedf8`–`0x81f17590` (7.3 MiB BSS) | `0x748798` | zero |
+| — | `0x83fe0000`–**`0x84000000`** | `0x20000` | zero |
+| — | IRAM `0x1838`–`0x19a4` | `0x16c` | zero |
+
+- **The RW data is compressed**: `0x31d04` bytes in the image expand to `0x7edf8`. The decompressor is
+  armlink's LZ77 variant, ~25 Thumb-2 instructions, translated exactly in `scatter.py`. Verified two
+  independent ways: the output is exactly `0x7edf8` bytes, and the input consumed ends 4 bytes
+  (alignment) before the next region's load address.
+- **The kernel's own memory map ends at exactly `0x84000000`**, an independent confirmation of the
+  64 MiB measured on hardware.
+
+**Correction.** The previous version of these notes said the orphan tables at file `0xb7c954`,
+`0xba1540`, `0xb699f8`, `0xb90fd8` were unreferenced because they sit in RW data copied to RAM. That
+was wrong: RW starts at file `0xba9470`, so all four are in **read-only** data at their file-derived
+addresses. Decompressing RW and searching it found no pointer to them either; they remain unexplained.
+
+### What the decompressed RW data gives
+
+105 analog-die register addresses live in RW data — invisible to any scan of the image until it is
+decompressed. Two structures account for most of them.
+
+**1. The SC2720 regulator table** (`research/regulators.py`): 15 named descriptors of 92 bytes at RAM
+`0x8177bab0`. All 15 defaults fall inside their own `min .. min + mask·step` range, and the values are
+physically sensible (SIM/SD 3.0 V, USB 3.3 V, camera IO/RF 1.8 V, camera core 1.2 V):
+
+| Regulator | Power-down reg / bit | Voltage reg / mask | Range | Default |
+|---|---|---|---|---|
+| dcdcgen | `0x40608c1c` / `0x80` | `0x40608c54` / `0xff` | 1300–4487 mV, 12.5 mV | 1850 |
+| vddcamcore | `0x40608ca4` / `0x1` | `0x40608ca8` / `0x3f` | 800–1587 | 1200 |
+| vddwcn | `0x40608cac` / `0x1` | `0x40608cb0` / `0x3f` | 800–1587 | 1200 |
+| vddcamio | `0x40608c8c` / `0x1` | `0x40608c90` / `0x3f` | 1400–2187 | 1800 |
+| vddsdcore | `0x40608d00` / `0x1` | `0x40608d04` / `0x7f` | 2000–3587 | 3000 |
+| vddsim0 / 1 / 2 | `0x40608cc0` / `ccc` / `cd8`, `0x1` | `+4`, `0x7f` | 1613–3200 | 3000 |
+| vddusb | `0x40608d30` / `0x1` | `0x40608d34` / `0x7f` | 2100–3687 | 3300 |
+| vddcama | `0x40608ce0` / `0x1` | `0x40608ce4` / `0x7f` | 1613–3200 | 2800 |
+| vddsdio | `0x40608d0c` / `0x1` | `0x40608d10` / `0x7f` | 1613–3200 | 3000 |
+| vddrfa1v8 | `0x40608c94` / `0x1` | `0x40608c98` / `0x3f` | 1400–2187 | 1800 |
+| dcdcwpa | `0x40608c60` / `0x1` | `0x40608c64` / `0x7f` | 400–3575, 25 mV | 3400 |
+| vddwifipa | `0x40608d1c` / `0x1` | `0x40608d20` / `0x7f` | 2100–3687 | 3300 |
+| vddemmccore | `0x40608cf4` / `0x1` | `0x40608cf8` / `0x7f` | 2000–3587 | 3000 |
+
+Power-down bit set = regulator off. `0x40608d70`/`d74`/`d78`/`d6c` are sleep-mode controls (one bit
+per regulator), `0x40608d50` a shared trim register. **For Route A this is the map for powering SD,
+USB, SIM and camera rails.** There is no audio regulator in it: the codec's supply is internal to the
+codec block.
+
+**2. The SC2720 codec state** at RAM `0x817884e0`, used by 46 code sites that all sit in one span
+(`0x80a35410`–`0x80a37108`) bracketing the `sprd_codec_state_v0.c` anchor — attributed by
+construction, not by density:
 
 ```
-file 0xb7c954 and 0xba1540 (identical):
-  0x4060860c : 0x142    0x40608610 : 0x111    0x40608614 : 0x142
-  0x40608618 : 0x142    0x40608600 : 0x140    0x40608640 : 0x301
+0x817884e4  0x40608700, 0x40608800     analog-die codec register bank bases
+0x8178850c  state names: OFF_S PWR_S SLP_S COMM_ON_S ON_STOP_S AD_S LIN_REC_S DA_S DA_CLK_S
+            DAC_LIN_S MIX_S HP_POP_S LOUT_HP_S MUTE_S CLOSE_WAIT_S
+0x81788548  u8 enable flag
+0x8178854c  0x40000000                 pointer to the AP-side codec register block
 ```
 
-and a PMIC register list at `0xb699f8` / `0xb90fd8` (`0x40608c08`, `0x406081c8`, `0x40608df4`,
-`0x406081b8` - that last one is the backlight register `recovery/hw.c` already drives).
+- `0x40608700` / `0x40608800` are **bank bases**: individual analog registers are base + immediate
+  offset, which is why the anchored code only ever appeared to "read" them in a literal scan.
+- The state names are the codec's power state machine; playback runs
+  `PWR_S → COMM_ON_S → DA_CLK_S → DA_S → DAC_LIN_S → MIX_S → HP_POP_S → LOUT_HP_S`.
+- **The AP-side block is at `0x40000000`** (`research/codec_ap.py`). Nothing stores to the pointer
+  slot — no direct store in the codec code, no literal reference to `0x8178854c` anywhere — so the
+  static initializer is what runs. (A store via an arithmetically computed base can't be fully
+  excluded this way.) Only one other site in the image loads `0x40000000` at all, and as a literal that
+  is as likely the bit mask `1<<30`, so it is not a shared peripheral. Offsets used:
 
-**No code references any of them**, by literal pool or plain pointer. They sit near the end of the
-11.9 MiB image, which is the **initialized RW section**: it is copied to RAM at boot, so pointers to it
-hold *runtime* addresses in the `0x817xxxxx` region (the single biggest pointer cluster in the image),
-not `file_offset + 0x80a05e00`. Static literal-pool attribution cannot follow that.
+  | Register | Accesses |
+  |---|---|
+  | `0x40000008` | 6× set/clear |
+  | `0x4000000c` | set/clear, field `0xf`, write |
+  | `0x40000010`, `0x40000018`, `0x40000038`, `0x4000003c` | write |
+  | `0x40000014` | set/clear (bit `0x8`), write |
+  | `0x4000001c` | set/clear |
+  | `0x40000020` | **status**: tests of `0x3`, `0x4`, `0x8`, `0x10`, `0x20` |
+  | `0x40000024`, `0x40000028` | set/clear bits `0x1`, `0x2`; `0x28` also tests `0x2` |
 
-That is the blocker, and it is the same problem already solved once for boot0, whose scatter table at
-`0xd29c` maps its RW data to `0x0`–`0x10a4` (see "Boot menu key" above).
+  Some set/clear masks are loaded before the struct literal and the parser misses them; read those
+  functions by hand before relying on a mask.
 
-**Next step, concretely:** find the kernel's scatter / RW relocation table, so image-tail addresses can
-be translated to their runtime `0x817xxxxx` addresses. Then the tables above get users, the users get
-anchored, and the codec's register script becomes readable. Until that is done, the audio register map
-stays at what is listed in the graded table: `0x40608e24` certain, `0x40608c00` and `0x40608c14`
-audio-reachable, the rest candidates.
+### The audio enable gate - found, and it was never in `0x40608c08`
+
+`0x80a36b36` in the codec code writes **`0x60000` to `0x402e1000` to enable and to `0x402e2000` to
+disable**, then records the flag at `0x81788548`. `0x402e0000` is the AON APB block, and on Spreadtrum
+`+0x1000` / `+0x2000` are the **SET / CLR aliases** of a register: so this sets or clears **bits 17–18
+of AON APB register 0**. That is the codec's clock/enable gate. The SET/CLR alias form is also the safe
+way to drive it - it cannot disturb the other bits in that register.
+
+### Grading update
+
+| Register | Was | Now |
+|---|---|---|
+| `0x40608700`, `0x40608800` | plausible, same TU | **certain**: codec analog bank bases (in the codec state struct) |
+| `0x40608d34` | plausible, same TU | **not audio**: vddusb voltage register |
+| `0x40000000` + `0x08`…`0x3c` | — | **certain**: codec AP-side block (state struct pointer) |
+| AON APB reg 0 bits `0x60000` | — | **certain**: codec enable gate (`0x402e1000` / `0x402e2000`) |
 
 ### Next steps
 
-1. **Resolve the kernel's scatter / RW relocation table** so image-tail data tables can be mapped to
-   their runtime `0x817xxxxx` addresses. This is the blocker for everything below it, and boot0's
-   equivalent (`0xd29c`) is already understood.
-2. Then re-run the attribution: the `{reg, value}` table at file `0xb7c954` gets users, and the
-   `__sprd_codec_fs_setting` / `_sprd_codec_level_to_gain` / `_sprd_codec_ap_dc_calibration` functions
-   can be read against it.
-3. Work out the VBC side: where the sample FIFO/DMA is, from `sprd_vbc_switch_arm_ctl` (`0x000bc8`),
-   `0x40608e24` and `TB_VBC_AFIFO_ERR_INT` (`0xa79cb0`).
-4. Only then a square wave out of the speaker from mocor recovery. ADI reads and writes are already
-   proven, so the risk is confined to writing wrong PMIC values - the one class our flash guards don't
-   cover. **Read and log every register before writing any of them**, and do not write a bit whose
-   owner is unidentified: on this chip the same register block holds the backlight, the charger, an RF
-   path and the watchdog's enable.
+1. **Read, don't write: confirm the enable gate.** Add AON APB register 0 (`0x402e0000`) to mocor
+   recovery's Phone info and see whether bits 17-18 are set after boot0. AON is always powered, so this
+   read is safe.
+2. **Do not read `0x40000000` until the gate is on.** An access to a block whose clock is gated can
+   stall the bus - this project already hit exactly that with the LCD (see "Backup to SD", pitfall 2).
+   Enable through the SET alias (`0x402e1000 = 0x60000`), then read the block, then clear through the
+   CLR alias.
+3. Read the playback-path state handlers (`DA_CLK_S` … `LOUT_HP_S`) to get the order and values for
+   the analog banks at `0x40608700` / `0x40608800`.
+4. Then a square wave out of the speaker. Read and log every register before writing any of them, and
+   do not write a bit whose owner is unidentified: on this chip the same analog-die block holds the
+   backlight, the regulators, an RF path and the watchdog's enable.
 
 ## Open questions
 
