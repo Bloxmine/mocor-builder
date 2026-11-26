@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.2.1"
+#define VERSION "0.2.2"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -77,7 +77,7 @@ static char *str(char *p, const char *s) {
 
 /* ---- screen layout: title, menu, log, hints ---- */
 
-#define LOG_LINES 4
+#define LOG_LINES 7
 static char logbuf[LOG_LINES][31];
 
 static void log_line(const char *s) {
@@ -209,6 +209,23 @@ static int confirm(const char *title, const char *l1, const char *l2) {
 #define BACKUP_BUF ((uint8_t *)0x80800000)
 #define BLOCK_RAW (NAND_PAGES_PER_BLOCK * (NAND_PAGE + NAND_SPARE))
 
+static const menu_t *status_menu;
+
+static void sd_status(const char *s) {
+	char b[31], *p;
+	uint32_t t = timer_ms();
+	p = str(b, s); p = str(p, " @"); dec(p, t);
+	log_line(b);
+	draw(status_menu, 0, "");
+}
+
+static void sd_trace(unsigned cmd, uint32_t arg) {
+	char b[31], *p;
+	p = str(b, "  CMD"); p = dec(p, cmd); p = str(p, " "); p = hex(p, arg, 8); p = str(p, " @"); dec(p, timer_ms());
+	log_line(b);
+	draw(status_menu, 0, "");
+}
+
 static void backup(const menu_t *mm, int sel) {
 	static const char *const none[] = { 0 };
 	menu_t m = { "Back up to SD card", none, 0 };
@@ -220,7 +237,8 @@ static void backup(const menu_t *mm, int sel) {
 	if (!confirm("Back up to SD card", "Whole flash, 135 MB, raw.", "Takes several minutes.")) return;
 	log_line("Mounting the SD card...");
 	draw(&m, 0, "");
-	if ((r = sd_mount())) {
+	status_menu = &m;
+	if ((r = sd_mount(sd_status, sd_trace))) {
 		log_line(r == -1 ? "No SD card (or init failed)" : "SD card is not FAT32");
 		draw(&m, 0, "RSK=back"); wait_back(); return;
 	}

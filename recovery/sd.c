@@ -12,12 +12,19 @@
 static uint8_t fatbuf[1024] __attribute__((aligned(32)));
 static int mounted;
 
-int sd_mount(void) {
+extern void (*sdio_trace)(unsigned cmd, uint32_t arg);
+
+int sd_mount(void (*status)(const char *), void (*trace)(unsigned, uint32_t)) {
 	if (mounted) return 0;
+	if (status) status("SD: controller init");
 	sdio_init();
-	if (sdcard_init()) return -1;
+	if (status) status("SD: card init");
+	sdio_trace = trace;
+	if (sdcard_init()) { sdio_trace = 0; return -1; }
+	if (status) status("SD: reading FAT");
 	fatdata_glob.buf = fatbuf;
-	if (fat_init(&fatdata_glob, 0)) return -2;
+	if (fat_init(&fatdata_glob, 0)) { sdio_trace = 0; return -2; }
+	sdio_trace = 0;
 	mounted = 1;
 	return 0;
 }

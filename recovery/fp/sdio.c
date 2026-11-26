@@ -83,6 +83,7 @@ enum {
 };
 
 /* mocor recovery: the waits below have timeouts (fpdoom's original loops forever) */
+void (*sdio_trace)(unsigned cmd, uint32_t arg);
 static void sdio_sw_reset(sdio_base_t *sdio) {
 	uint32_t t0 = sys_timer_ms();
 	sdio->clk_ctrl |= 1 << 24;
@@ -249,6 +250,7 @@ static uint32_t sdio_cmd_impl(uint32_t cmd_tr, uint32_t arg,
 
 	SDIO_LOG("sdio CMD%u: arg = 0x%08x, tr = 0x%06x, int = 0x%08x\n",
 			cmd_tr >> 24, arg, cmd_tr & 0xffffff, cmd_int);
+	if (sdio_trace) sdio_trace(cmd_tr >> 24, arg);	/* mocor recovery: diagnostics */
 
 	//sdio_data_timeout(sdio, 8);
 

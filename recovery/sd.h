@@ -2,7 +2,8 @@
 #ifndef SD_H
 #define SD_H
 #include <stdint.h>
-int sd_mount(void);			/* 0 = ok, -1 no card / init failed, -2 no FAT32 */
+/* 0 = ok, -1 no card / init failed, -2 no FAT32; status/trace (may be 0) show progress */
+int sd_mount(void (*status)(const char *), void (*trace)(unsigned cmd, uint32_t arg));
 int sd_mkdir(const char *name);		/* in the root directory; 0 if it exists or was made */
 int sd_exists(const char *path);
 void *sd_create(const char *path);	/* 8.3 names; directories must exist */
