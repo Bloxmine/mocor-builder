@@ -13,8 +13,32 @@ power-on (`tools/bootmenu/hook.S`). It can also be started over USB without flas
 | Run from SD card (fpdoom) | Starts fpdoom's SD loader (from IRAM, like the boot ROM), which runs `fpbin_t117/fpmain.bin`. |
 | Back up to SD card | The whole flash (135 MB) to `MOCOR/NANDxxxx.BIN` on the card, raw pages with spare, the same format as the PC dump (`dump/nand_raw_oob.bin`). A `.TXT` next to it has the CRC32. Check it on the PC with `tools/check_backup.py`. Takes several minutes; RSK cancels. |
 | Restore from SD card | Writes the **resource partition only** (blocks 445–604: theme, texts, sounds; never boot, code, settings or the menu itself). Sources in `MOCOR/`: `NAME.THM`, a theme build (Theme Studio's `mmires_pages.bin`, renamed), or `NANDxxxx.BIN`, a backup (only its resource blocks are used). The source must start with the `sres0001` container in the static page format. Each block is compared first and skipped when unchanged; otherwise it's erased, programmed and read back (one retry). |
-| Phone info | Chip id, display panel id, boot0's key scan. |
+| Phone info | Chip id, display panel id, boot0's key scan, and the DRAM size once Memory test has run. |
+| Memory test | Measures the DRAM size by looking for address aliasing (see below). Writes nothing persistent. |
 | Key test | Shows each key's hardware code and keymap value. |
+
+## Memory test
+
+A DRAM controller decodes only as many address bits as the chip has, so an access *S* bytes above a cell
+comes back to that same cell when *S* is the memory size. The test writes a marker to a scratch cell at
+`0x80200000` and looks for it reappearing *S* bytes higher, doubling *S* from 16 MiB to 256 MiB, and
+confirms each hit in the other direction so a stuck bus can't look like an alias.
+
+The only address written below 16 MiB is that scratch cell. Every probe target is at or above
+`0x81300000`, which is above everything the program uses (image `0x80100000`, BSS and framebuffer
+`0x80400000`, buffers `0x80800000` and `0x80900000`, abort/undef stacks `0x80e00000`, stack
+`0x80f00000`). So a target either aliases back into our own scratch cell, or lands in DRAM nothing is
+using, or doesn't decode at all - and that last case raises a data abort, which `mem_guarded()`
+(`start.S`) catches by long-jumping back instead of showing the crash screen. Skipping the faulting
+instruction would not be safe, because Thumb instructions are 2 or 4 bytes wide. No flash, NV or PMIC
+register is touched.
+
+The MMU and D-cache are off, so these are real accesses to the memory controller, with no cache or
+page-table aliasing to confuse the result. Run it over USB (`flashtest/stepR_usb.sh`) to measure without
+flashing anything.
+
+On the Nokia 235 4G (TA-1614) it reports `aliases at 0x84200000`, i.e. **64 MiB** at
+`0x80000000`-`0x84000000` (verified on hardware 2026-11-26).
 
 ## Build
 

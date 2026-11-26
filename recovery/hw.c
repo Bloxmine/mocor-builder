@@ -442,3 +442,67 @@ void wdg_reset(void) {
 	adi_write(wdg + 0x20, ~0xe551);
 	for (;;);
 }
+
+/* ---- DRAM size probe ----
+ * A DRAM controller decodes only as many address bits as the chip has, so an access S bytes above a
+ * cell comes back to that same cell when S is the memory size. We write a marker to a scratch cell
+ * and look for it reappearing S bytes higher, doubling S from 16 MiB.
+ *
+ * Safety: the only address written below 16 MiB is the scratch cell MEM_REF. Every probe target is
+ * at least MEM_REF + 16 MiB = 0x81300000, which is above everything this program uses (image
+ * 0x80100000, BSS/framebuffer 0x80400000, buffers 0x80800000 and 0x80900000, abort/undef stacks
+ * 0x80e00000, stack 0x80f00000). So a target either aliases back into our own scratch cell, or lands
+ * in DRAM that nothing is using, or does not decode at all - and that last case aborts, which
+ * mem_guarded() catches. Nothing persistent is touched: no flash, no NV, no PMIC.
+ *
+ * The MMU and the D-cache are off (see start.S), so these are real accesses to the memory
+ * controller, with no cache or page-table aliasing to confuse the result. */
+
+#define MEM_REF 0x80200000u
+#define MARK_A  0xa5a5a5a5u
+#define MARK_B  0x5a5a5a5au
+#define MARK_C  0x12345678u
+
+uint32_t mem_jmp[3];			/* used by mem_guarded() / dabt_h in start.S */
+
+#define DSB() __asm__ volatile ("dsb" ::: "memory")
+
+struct probe {
+	uint32_t target;
+	int alias;
+};
+
+static void probe_one(void *p) {
+	struct probe *a = p;
+	MEM4(MEM_REF) = MARK_A;
+	DSB();
+	MEM4(a->target) = MARK_B;
+	DSB();
+	if (MEM4(MEM_REF) != MARK_B) return;		/* the write went somewhere else: not an alias */
+	/* confirm the other way round, so a stuck or undriven bus can't look like an alias */
+	MEM4(MEM_REF) = MARK_C;
+	DSB();
+	a->alias = MEM4(a->target) == MARK_C;
+}
+
+uint32_t mem_probe_mb(int *status, uint32_t *at_mb) {
+	uint32_t mb;
+	*status = MEM_PROBE_NONE;
+	*at_mb = 0;
+	for (mb = 16; mb <= 256; mb <<= 1) {
+		struct probe a;
+		a.target = MEM_REF + mb * 1024u * 1024u;
+		a.alias = 0;
+		if (mem_guarded(probe_one, &a)) {	/* the target does not decode */
+			*status = MEM_PROBE_ABORT;
+			*at_mb = mb;
+			return 0;
+		}
+		if (a.alias) {
+			*status = MEM_PROBE_OK;
+			*at_mb = mb;
+			return mb;
+		}
+	}
+	return 0;
+}

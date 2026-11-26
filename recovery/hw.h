@@ -47,4 +47,9 @@ int keypad_poll(int *raw);			/* a key value from keymap.bin, or 0; *raw = status
 void wdg_reset(void);				/* reboot (after ~0.5 s) */
 uint32_t chip_id(void);
 
+/* DRAM size probe (writes only to scratch at 0x80200000 and to addresses above everything we use) */
+enum { MEM_PROBE_OK = 0, MEM_PROBE_ABORT = 1, MEM_PROBE_NONE = 2 };
+int mem_guarded(void (*fn)(void *), void *arg);	/* start.S: runs fn, catches data aborts */
+uint32_t mem_probe_mb(int *status, uint32_t *at_mb);	/* MiB, or 0; *at_mb = where it stopped */
+
 #endif

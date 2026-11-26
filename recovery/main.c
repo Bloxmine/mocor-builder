@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.3"
+#define VERSION "0.4"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -94,6 +94,7 @@ typedef struct {
 } menu_t;
 
 static int progress = -1;		/* 0..1000 while a long job runs */
+static uint32_t ram_mb;			/* DRAM size in MiB; 0 until "Memory test" has run */
 
 static void draw(const menu_t *m, int sel, const char *hint) {
 	int i, y;
@@ -333,7 +334,41 @@ static void info(void) {
 	p = str(b, "Panel id: 0x"); hex(p, panel_id, 6); log_line(b);
 	p = str(b, "boot0 keys: "); p = hex(p, MEM4(0x1048), 2); p = str(p, " "); hex(p, MEM4(0x104c), 8);
 	log_line(b);
+	if (ram_mb) {
+		p = str(b, "DRAM:     "); p = dec(p, ram_mb); str(p, " MiB");
+		log_line(b);
+	}
 	log_line("Payload: flash block 605");
+	draw(&m, 0, "RSK=back");
+	wait_back();
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+}
+
+static void mem_test(void) {
+	static const char *const none[] = { 0 };
+	menu_t m = { "Memory test", none, 0 };
+	char b[31], *p;
+	int i, status;
+	uint32_t at;
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	log_line("Probing DRAM size...");
+	draw(&m, 0, "");
+	ram_mb = mem_probe_mb(&status, &at);
+	if (status == MEM_PROBE_OK) {
+		p = str(b, "DRAM size: "); p = dec(p, ram_mb); str(p, " MiB");
+		log_line(b);
+		p = str(b, "aliases at 0x"); hex(p, 0x80200000u + ram_mb * 1024u * 1024u, 8);
+		log_line(b);
+	} else if (status == MEM_PROBE_ABORT) {
+		p = str(b, "No decode at 0x");
+		hex(p, 0x80200000u + at * 1024u * 1024u, 8);
+		log_line(b);
+		p = str(b, "so DRAM is under "); p = dec(p, at + 2); str(p, " MiB");
+		log_line(b);
+	} else {
+		log_line("No alias up to 256 MiB:");
+		log_line("DRAM is 256 MiB or more.");
+	}
 	draw(&m, 0, "RSK=back");
 	wait_back();
 	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
@@ -539,9 +574,10 @@ static const char *const main_items[] = {
 	"Back up to SD card",
 	"Restore from SD card",
 	"Phone info",
+	"Memory test",
 	"Key test",
 };
-static const menu_t main_menu = { "Main menu", main_items, 6 };
+static const menu_t main_menu = { "Main menu", main_items, 7 };
 
 int main(void) {
 	uint32_t len;
@@ -574,7 +610,8 @@ int main(void) {
 		case 2: backup(&main_menu, sel); break;
 		case 3: restore(); break;
 		case 4: info(); break;
-		case 5: key_test(); break;
+		case 5: mem_test(); break;
+		case 6: key_test(); break;
 		}
 	}
 }
