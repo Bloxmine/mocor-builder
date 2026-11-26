@@ -216,6 +216,10 @@ static int nand_unlock(void) {
 }
 
 static int block_allowed(uint32_t block) {
+#if WITH_BOOT_WRITE
+	// separate loader build (t117_fdl1_boot.bin) for the boot chain: boot0 x2 + boot1 (0..2), kernel (205..316)
+	if (block <= 2 || (block >= 205 && block <= 316)) return 1;
+#endif
 	return block >= NAND_WR_FIRST_BLOCK && block <= NAND_WR_LAST_BLOCK;
 }
 

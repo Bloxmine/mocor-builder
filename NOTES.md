@@ -342,6 +342,29 @@ The real main menu is defined in the MMI app, not in the resources:
 - **Themes made before this fix:** `tools/migrate_menu_icons.py themes/NAME` copies their legacy-slot icons onto the real ones. This has been done for `demo`, `s40-series40` and `s40-wall-e-into-the-starry-night`. The S40 importer now targets the real icons.
 - **Theme Studio's earlier menu-icon slots (`IMAGE_MAINMENU_ICON_MESSAGE` etc., 48×48) are a legacy Spreadtrum set the phone doesn't use.** The real icons are the 76×76 and 160×160 sets above.
 
+## Boot chain: opening it for unsigned code (research 2026-11-26, not yet tested on hardware)
+
+**The boot ROM accepts any key for type-0 certificates.**
+- The image check is `0xffff2788` → `0xffff2648`.
+  - It runs for FDL1 in download mode **and** for boot0 from NAND (both go through `0xffff1ef0`).
+  - It reads the certificate at `image + signheader[0x28]`.
+- **Type 1** ("key cert"): `sha256(cert[4:0x10c])` must equal the eFuse key hash (blocks 3–10, bit 31 of each word ignored). Then the RSA signature over `cert[0x10c:0x154]` is checked.
+- **Type 0** ("content cert"): the key hash is computed but **never compared**. Only the version flag, `cert[0x10c] == sha256(image)`, and the RSA signature (made with the certificate's *own* key) over `cert[0x10c:0x134]` are checked.
+- **Signature format:** big-endian RSA, PKCS#1 v1.5 type 1 (`00 01 ff… 00 payload`), no DigestInfo.
+- **The custom T117 FDL1 uses exactly this:** a type-0 certificate with its own key, over a zero-size image, version `0xffffffff`.
+
+**The later stages don't share the hole.** boot0's check (`0x7c02`) compares the key hash for type 0 as well, against the next-stage key hash stored in boot0's *own* certificate (`cert+0x12c`, read by `0x7bd4`). boot1 and the kernel use the same library.
+
+**Plan (tools/boot0_custom.py, tools/unlock_chain.py, flashtest/stepB*):**
+1. **boot0:** HMD's code with the boot1 check skipped (`0x80b2`: `cbz` → `b`), re-signed as **type 0 with our own key**. A Python model of the boot ROM check (it accepts the stock boot0 with the real eFuse hash and the dummy FDL1, and rejects tampered images) accepts it.
+   - Size `0x77d4`; the boot ROM loads 32 KiB.
+   - boot0 blocks use spare `ff ff ff ff + BCH + ff×7`, with 16 pages written and the rest erased (checked on both copies).
+2. **boot1:** skip the kernel check (`0x8010249a`, block 2).
+3. **kernel:** skip the app check (`0x80b3efcc`, block 214).
+4. **Then the MMI app (and anything boot0 loads) runs unsigned.** That's the basis for patched apps, a custom boot menu, or another OS.
+- **Writing:** a separate loader build (`WITH_BOOT_WRITE`, `loaders/t117_fdl1_boot.bin`) is the only one allowed to write blocks 0–2 and 205–316.
+- **Recovery:** download mode is in the boot ROM, so a boot0 that fails can always be restored (`flashtest/stepB0_restore_boot.sh`).
+
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 
 The FTL area (NAND `0xfa0000`–`0x19a0000`, blocks 125–204) is managed by Spreadtrum's **VSM** (`vsm.c`, `vsm_area.c`, `vbm` in the kernel).

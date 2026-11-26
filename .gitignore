@@ -13,6 +13,7 @@ nth/
 flashtest/nv/
 flashtest/survey/
 flashtest/test/
+flashtest/boot/
 flashtest/efuse.txt
 flashtest/*.bin
 research/sim/
@@ -35,3 +36,8 @@ __pycache__/
 *.o
 *.d
 *.elf
+
+# --- your own signing keys: never commit ---
+keys/
+*.pem
+*.key

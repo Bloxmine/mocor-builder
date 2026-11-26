@@ -135,7 +135,7 @@ The kernel contains `TF_Load`/`WFOTA_Load`, which installs `.pac` partitions ("D
 | NV defaults (ringtone slot, volumes, APNs) | ⏳ factory NV image format solved (`{u16 id, u16 len}` records at 0x80000 / 0x1a0000; menu = item 0x2a8). The runtime copy lives in the FTL, and writing it is still out of scope (IMEI, calibration). |
 | Removing apps / menu changes | ✅ hardware-verified through the phone's own NV settings (items 0xca0 + 0x2a8, `tools/nv_menu.py`): hide, reorder, add built-in apps. Theme Studio's Main menu editor. No code is changed (the app code is signed). |
 | Native programs over USB (fpdoom) | ⏳ ready to try on hardware; no flashing needed |
-| App loader + SDK (+ Lua/MicroPython) | ❌ needs a boot-chain signature bypass (secure boot ON) |
+| App loader + SDK (+ Lua/MicroPython) | ⏳ boot-chain bypass found offline: the boot ROM accepts own-key type-0 boot0 (NOTES.md, "Boot chain"). Hardware test pending (flashtest/stepB*). |
 | Java (J2ME) | ✗ no JVM in the firmware; not planned |
 
 ## Suggested order and milestones
