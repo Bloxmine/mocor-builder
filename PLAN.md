@@ -144,9 +144,9 @@ Goal: a recovery menu in the style of the classic Android custom recoveries. A t
 
 | Step | What | State |
 |---|---|---|
-| 1 | boot0 hook: key `0` held → load blocks 605.. instead of boot1 (`tools/bootmenu/hook.S`) | ✅ built, boot ROM model OK; hardware test pending (`stepM1`) |
-| 2 | First payload: fpdoom's SD loader run from flash (games from the SD card with one key) | ✅ built; hardware test pending |
-| 3 | The menu program, a `--dram` payload linked at 0x80100000. Display, keypad and SD/FAT come from fpdoom's public-domain UMS9117 code (LCD 0x8181b3 handled as ST7789P3); NAND comes from our loader (`loader/t117_fdl/nand.c`). | next |
+| 1 | boot0 hook: key `0` held → load blocks 605.. instead of boot1 (`tools/bootmenu/hook.S`) | ✅ hardware-verified 2026-11-26 (backlight-blink payload) |
+| 2 | First payload: fpdoom's SD loader run from flash (games from the SD card with one key) | ✅ works |
+| 3 | The menu program, a `--dram` payload linked at 0x80100000. Display, keypad and SD/FAT come from fpdoom's public-domain UMS9117 code (LCD 0x8181b3 handled as ST7789P3); NAND comes from our loader (`loader/t117_fdl/nand.c`). | 🧪 v0.1 built (`recovery/`, `tools/build_recovery.py`): Reboot, Run from SD, Phone info, Key test. USB test: `stepR_usb.sh`; flash: `stepR1_flash_recovery.sh` |
 | 4 | Entries: **Boot normally** (load boot1, blocks 2–3, and jump, as boot0 does) · **Run from SD card** › (fpbin list) · **Backup to SD** › (boot chain, MMIRes, NV area, with a hash file) · **Install from SD** › (themes = MMIRes images; later our own signed-by-you package format with a manifest and hashes) · **Advanced** › (USB download mode, phone info: chip/NAND id, secure-boot fuse state, battery; key test) · **Power off** | planned |
 | 5 | Custom OS / ROM slot: the same mechanism, a bigger payload (up to 4 MiB in 605–636) or chain-loading from the SD card | later |
 

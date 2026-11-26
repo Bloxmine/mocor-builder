@@ -23,7 +23,8 @@ Everything is built and previewed on your computer, then written to the phone ov
 | Writing themes to the phone | ✅ tested on hardware |
 | Main menu: hide, reorder, add apps | ✅ tested on hardware, through the phone's own settings (NV) |
 | Running unsigned code | ✅ tested on hardware: the boot ROM accepts a boot0 signed with *your own* key (a type-0 certificate weakness); boot1 and kernel are patched to skip their checks. See NOTES.md, "Boot chain". |
-| Boot menu key | 🧪 built: hold `0` at power-on to run a payload from flash instead of the phone OS (first payload: fpdoom from the SD card). A recovery-style menu is next (PLAN.md). |
+| Boot menu key | ✅ tested on hardware: hold `0` at power-on to run a payload from flash instead of the phone OS. |
+| mocor recovery | 🧪 a recovery-style boot menu (`recovery/`): reboot, run fpdoom from the SD card, phone info, key test. More entries planned (PLAN.md). |
 
 ## Theme Studio
 
@@ -106,6 +107,7 @@ The scripts in `flashtest/` each run one `spd_dump` session, then verify by read
 | `stepS_survey.sh`, `stepD_diag.sh`, `stepE_efuse.sh` | Read-only checks: compare with your backup, NAND diagnostics, eFuse dump. |
 | `stepB_prepare.sh` + `stepB1`/`stepB2` | Opens the boot chain: boot0 re-signed with your key, boot1/kernel checks skipped. Undo: `stepB0_restore_boot.sh`. |
 | `stepM_prepare.sh` + `stepM1_bootmenu.sh` | Boot menu key (`0`) and its payload. Undo: `stepM0_remove_bootmenu.sh`. |
+| `stepR_usb.sh`, `stepR1_flash_recovery.sh` | mocor recovery: try it over USB (nothing written), then install it as the boot-menu payload. |
 
 The write loader only accepts the resource and app partitions, plus append-only writes in the NV area; it refuses everything else. Before running a write script, `flashtest/common.sh` must point at your loader and `spd_dump`.
 

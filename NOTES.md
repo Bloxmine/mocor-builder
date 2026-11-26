@@ -381,7 +381,7 @@ The real main menu is defined in the MMI app, not in the resources:
 - **SD boot verified on hardware (2026-11-26)** with `*` `7` `0`, but holding three keys is awkward, so there is now a one-key route from flash (next section).
 - **Payload area:** MMIRes blocks 605–636 (4 MiB, blank in the dump; themes use about 57 of MMIRes's 192 blocks, and `build_mmires.py` refuses themes that reach block 605). Blocks 720–879 are partition id 8, an empty FTL area (probably the OTA download area), so not free.
 
-## Boot menu key: payload from flash (2026-11-26, built and checked offline)
+## Boot menu key: payload from flash (2026-11-26, **verified on hardware** with key 0)
 
 **How boot0 already reads keys.** At 0x7f10, before loading boot1, boot0 calls 0x8996, which:
 - sets up the keypad pins (0x8a20) and the keypad (0x89ca), enabling only rows/cols 0–1 (`ctrl |= 0x30300`), like the boot ROM;
@@ -415,6 +415,26 @@ So "hold 0" runs the same SD loader as `*` `7` `0`. That loader reads `fpbin_t11
 - undo: `stepM0_remove_bootmenu.sh`, the custom boot0 without the hook.
 
 Restoring the whole MMIRes (`step3_restore_original.sh`) blanks block 605 too. Then "hold 0" makes boot0 fail on that block; boot normally and re-run stepM1.
+
+## mocor recovery (2026-11-26, built)
+
+The boot-menu payload is a freestanding program in `recovery/`, built with clang by `tools/build_recovery.py`:
+- linked at 0x80100000 with a DHTB header and entry at +0x200, so the same file runs from boot0 and over USB (the FDL1's exec also jumps to +0x200);
+- BSS at 0x80400000 (the framebuffer) and the stack at 0x80f00000, so appended data isn't overwritten;
+- MMU and caches off, so it's built with `-mno-unaligned-access`.
+
+Blob table at +0x100 (`MRCV`, then `{tag, offset, length}`):
+- `PINM` = `pinmap.bin` (needed: after boot0 the display and keypad pins aren't set up);
+- `KEYM` = `keymap.bin`;
+- `SDBT` = sdboot with the DRAM init skipped.
+
+The hardware code follows fpdoom's ums9117 code:
+- display: SPI1 at 0x70b00000 at 24 MHz, spi_mode 1, the 0x8888b6 init sequence, and the LCD controller (0x20800000) feeding an RGB565 framebuffer into SPI TX;
+- keypad: reset, all rows and columns from the keymap; key value = `keymap[(code & 7) * 8 + (code >> 4)]`;
+- backlight: PMIC 0x406081b8.. at 0x14;
+- reboot: PMIC watchdog.
+
+"Run from SD card" copies sdboot to 0x6200 and jumps to 0x6400 (ARM), as the boot ROM does.
 
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 

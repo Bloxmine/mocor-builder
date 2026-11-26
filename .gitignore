@@ -16,6 +16,7 @@ flashtest/test/
 flashtest/boot/
 flashtest/bootmenu/
 flashtest/bootmenu-diag/
+flashtest/recovery/
 flashtest/efuse.txt
 flashtest/*.bin
 research/sim/
