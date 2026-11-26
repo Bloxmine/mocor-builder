@@ -436,6 +436,19 @@ The hardware code follows fpdoom's ums9117 code:
 
 "Run from SD card" copies sdboot to 0x6200 and jumps to 0x6400 (ARM), as the boot ROM does.
 
+### Backup to SD (v0.2.4, verified 2026-11-26)
+
+`MOCOR/NAND0005.BIN` from the phone: 138,412,032 bytes, and the CRC32 matches the phone's `.TXT`. Compared with the PC dump from 2026-11-25, the only differences are:
+- blocks 0/1/2/214/330/605, which we flashed;
+- NV/FTL 131–202 and 690–692, which change at runtime;
+- 445–501, the theme.
+
+Pitfalls found on the way:
+1. SD needs fpdoom's `init_t117()` (clocks).
+2. The BROM-derived NAND init clears AHB enables 0xd00, and bit 11 is the LCD controller. Gating it while the display is in use stalls the bus. The display froze, so it looked like a hang "after mounting".
+
+Tools that helped: the on-screen SD command trace, the crash screen (VBAR vectors), and the PC harness `recovery/test/fat_sim.c`.
+
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 
 The FTL area (NAND `0xfa0000`–`0x19a0000`, blocks 125–204) is managed by Spreadtrum's **VSM** (`vsm.c`, `vsm_area.c`, `vbm` in the kernel).
