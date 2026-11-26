@@ -1,3 +1,4 @@
+/* fpdoom ums9117/sdio.c (public domain); mocor recovery adds timeouts to the busy-waits */
 #include "common.h"
 #include "syscode.h"
 #include "sdio.h"
@@ -81,14 +82,19 @@ enum {
 	SDIO_INT_CMD_COMPLETE = 1 << 0,
 };
 
+/* mocor recovery: the waits below have timeouts (fpdoom's original loops forever) */
 static void sdio_sw_reset(sdio_base_t *sdio) {
+	uint32_t t0 = sys_timer_ms();
 	sdio->clk_ctrl |= 1 << 24;
-	while (sdio->clk_ctrl & 1 << 24);
+	while (sdio->clk_ctrl & 1 << 24)
+		if (sys_timer_ms() - t0 > 100) break;
 }
 
 static void sdio_sdclk_on(sdio_base_t *sdio) {
+	uint32_t t0 = sys_timer_ms();
 	sdio->clk_ctrl |= 1; // INT_CLK_EN
-	while (!(sdio->clk_ctrl & 2)); // INT_CLK_STABLE
+	while (!(sdio->clk_ctrl & 2)) // INT_CLK_STABLE
+		if (sys_timer_ms() - t0 > 100) break;
 	sdio->clk_ctrl |= 4; // SDCLK_EN
 }
 
@@ -267,8 +273,13 @@ static uint32_t sdio_cmd_impl(uint32_t cmd_tr, uint32_t arg,
 
 	tmp = data ? SDIO_INT_TR_COMPLETE | SDIO_INT_ERR :
 			SDIO_INT_CMD_COMPLETE | SDIO_INT_ERR;
-	do cmd_int = sdio->int_st;
-	while (!(cmd_int & tmp));
+	{
+		uint32_t t0 = sys_timer_ms();
+		do {
+			cmd_int = sdio->int_st;
+			if (sys_timer_ms() - t0 > 1000) { cmd_int |= SDIO_INT_ERR | SDIO_INT_CMD_TIMEOUT; break; }
+		} while (!(cmd_int & tmp));
+	}
 	SDIO_LOG("sdio INT: 0x%08x\n", cmd_int);
 
 #if 0 // unnecessary

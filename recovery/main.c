@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.2"
+#define VERSION "0.2.1"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -334,6 +334,7 @@ int main(void) {
 	const short *keymap;
 	int sel = 0;
 
+	chip_init();				/* clocks/PMU as fpdoom's sdboot sets them (SD needs it) */
 	if (pinmap) pin_init(pinmap, len);
 	panel_id = lcd_init();
 	backlight(60);

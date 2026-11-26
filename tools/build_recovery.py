@@ -37,11 +37,11 @@ def tool(name):
 def compile_image():
     with tempfile.TemporaryDirectory() as td:
         objs = []
-        for f in ("start.S", "hw.c", "main.c", "nand.c", "sd.c", "fp/sdio.c", "fp/microfat.c", "fp/fatfile.c"):
+        for f in ("start.S", "hw.c", "main.c", "init.c", "nand.c", "sd.c", "fp/sdio.c", "fp/microfat.c", "fp/fatfile.c"):
             o = os.path.join(td, f + ".o")
             o = os.path.join(td, f.replace("/", "_") + ".o")
             extra = ["-I", os.path.join(SRC, "fp"), "-DFAT_WRITE=1", "-DSDIO_VERBOSE=0", "-DLIBC_SDIO=3"] \
-                if f.startswith("fp/") or f == "sd.c" else []
+                if f.startswith("fp/") or f in ("sd.c", "init.c") else []
             if f.startswith("fp/"):
                 extra += ["-Wno-sign-compare", "-Wno-unused-parameter", "-Wno-unused-function", "-Wno-pedantic",
                           "-Wno-unused-variable", "-Wno-implicit-fallthrough"]

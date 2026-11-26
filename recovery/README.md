@@ -22,7 +22,7 @@ header and entry at +0x200. Three data blobs are appended from your own files; t
 - `pinmap.bin` and `keymap.bin` (from your firmware, made by `fphelper_t117`);
 - fpdoom's `sdboot_t117.bin`, with its DRAM init skipped because boot0 already did it.
 
-SD card and FAT32 (with writing) come from fpdoom's `sdio.c`, `microfat.c` and `fatfile.c`. They're copied unmodified into `fp/`, with small shim headers instead of a C library. NAND reading uses the boot ROM's micro-program, as in `loader/t117_fdl/nand.c`. The MMU and D-cache stay off, so DMA needs no cache maintenance; the I-cache is on.
+SD card and FAT32 (with writing) come from fpdoom's `sdio.c`, `microfat.c` and `fatfile.c`, copied into `fp/` (`sdio.c` only gains timeouts on its busy-waits). Before SD access the menu runs fpdoom's `init_t117()` (clocks, PMU, ADI), as sdboot does; without it the SD controller hung on "Mounting". They're built with small shim headers instead of a C library. NAND reading uses the boot ROM's micro-program, as in `loader/t117_fdl/nand.c`. The MMU and D-cache stay off, so DMA needs no cache maintenance; the I-cache is on.
 
 ## Credits
 

@@ -33,6 +33,7 @@ void wait_ms(uint32_t ms);
 uint32_t adi_read(uint32_t addr);
 void adi_write(uint32_t addr, uint32_t val);
 
+void chip_init(void);
 void pin_init(const uint32_t *pinmap, uint32_t len);
 void backlight(unsigned percent);
 
