@@ -29,6 +29,8 @@ int sd_mount(void (*status)(const char *), void (*trace)(unsigned, uint32_t)) {
 	return 0;
 }
 
+void sd_set_trace(void (*trace)(unsigned, uint32_t)) { sdio_trace = trace; }
+
 int sd_mkdir(const char *name) {
 	unsigned c = fat_dir_clust(&fatdata_glob, name);
 	if (c) return 0;

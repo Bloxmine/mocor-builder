@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.2.2"
+#define VERSION "0.2.3"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -169,6 +169,22 @@ static void run_sd(const menu_t *m, int sel) {
 
 static uint32_t panel_id;
 
+/* called from the exception vectors (start.S) */
+void fault(int type, uint32_t lr, uint32_t dfar, uint32_t dfsr) {
+	static const char *const none[] = { 0 };
+	static const char *const names[] = { "?", "undefined instr", "prefetch abort", "data abort" };
+	menu_t m = { "CRASH", none, 0 };
+	char b[31], *p;
+	p = str(b, names[type & 3]); log_line(b);
+	p = str(b, "lr   0x"); hex(p, lr, 8); log_line(b);
+	p = str(b, "addr 0x"); hex(p, dfar, 8); log_line(b);
+	p = str(b, "fsr  0x"); hex(p, dfsr, 8); log_line(b);
+	progress = -1;
+	draw(&m, 0, "any key = reboot");
+	wait_key();
+	wdg_reset();
+}
+
 static char *dec(char *p, uint32_t v) {
 	char t[11]; int n = 0;
 	do t[n++] = '0' + v % 10; while (v /= 10);
@@ -242,7 +258,10 @@ static void backup(const menu_t *mm, int sel) {
 		log_line(r == -1 ? "No SD card (or init failed)" : "SD card is not FAT32");
 		draw(&m, 0, "RSK=back"); wait_back(); return;
 	}
+	sd_set_trace(sd_trace);
+	sd_status("folder MOCOR");
 	if (sd_mkdir("MOCOR")) { log_line("Can't make MOCOR folder"); err = 1; }
+	sd_status("finding a free name");
 	for (i = 1; !err && i < 10000; i++) {
 		p = str(name, "MOCOR/NAND"); p = dec(p, i);
 		/* zero-pad to 4 digits */
@@ -250,7 +269,9 @@ static void backup(const menu_t *mm, int sel) {
 		str(name + 14, ".BIN");
 		if (!sd_exists(name)) break;
 	}
+	if (!err) sd_status("creating the file");
 	if (!err && !(f = sd_create(name))) { log_line("Can't create the file"); err = 1; }
+	sd_set_trace(0);
 	if (err) { draw(&m, 0, "RSK=back"); wait_back(); return; }
 
 	p = str(b, "Writing "); str(p, name); log_line(b);
