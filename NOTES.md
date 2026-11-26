@@ -367,6 +367,16 @@ The real main menu is defined in the MMI app, not in the resources:
 - **Writing:** a separate loader build (`WITH_BOOT_WRITE`, `loaders/t117_fdl1_boot.bin`) is the only one allowed to write blocks 0–2 and 205–316.
 - **Recovery:** download mode is in the boot ROM, so a boot0 that fails can always be restored (`flashtest/stepB0_restore_boot.sh`).
 
+## Custom code from an SD card (fpdoom, 2026-11-26)
+
+- The boot ROM boots from the SD card when **`*`, `7` and `0`** are held at power-on. fphelper_t117 reports `bootkey = STAR, bl_update keys = 7 0`; these are keypad matrix positions (0,0), (0,1), (1,0).
+- fpdoom's `sdboot_t117.bin` carries the same type-0 dummy signature as the custom FDL1, and the boot ROM model accepts it. So it runs despite secure boot, and nothing is written to NAND.
+- **Setup:**
+  1. `sudo tools/sdcard_boot.sh /dev/sdX` writes the bootloader. The script is guarded: removable devices only, partition table kept, first 64 sectors backed up.
+  2. Copy `fpdoom-release/sdcard/fpbin_t117/` to the card, together with `pinmap.bin` and `keymap.bin` (made by `fphelper_t117 <kernel> unpack`).
+  3. `fpmain.bin` is the fpmenu launcher, configured by `config.txt`.
+- **Payload area for a later flash boot menu:** MMIRes blocks 605–636 (4 MiB). Blocks 720–879 are partition id 8, an empty FTL area (probably the OTA download area), so not free.
+
 ## Runtime NV / FTL ("VSM", 2026-11-26)
 
 The FTL area (NAND `0xfa0000`–`0x19a0000`, blocks 125–204) is managed by Spreadtrum's **VSM** (`vsm.c`, `vsm_area.c`, `vbm` in the kernel).
