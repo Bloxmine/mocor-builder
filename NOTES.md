@@ -375,6 +375,9 @@ The real main menu is defined in the MMI app, not in the resources:
   1. `sudo tools/sdcard_boot.sh /dev/sdX` writes the bootloader. The script is guarded: removable devices only, partition table kept, first 64 sectors backed up.
   2. Copy `fpdoom-release/sdcard/fpbin_t117/` to the card, together with `pinmap.bin` and `keymap.bin` (made by `fphelper_t117 <kernel> unpack`).
   3. `fpmain.bin` is the fpmenu launcher, configured by `config.txt`.
+- **fpdoom runs on the 235 (verified 2026-11-26, over USB):** `flashtest/stepG_fpdoom_usb.sh` loads `usb_t117/retris.bin` with spd_dump and serves it with `libc_server`, and Retris runs.
+  - Display: SPI1 with `--spi_mode 1`. The panel reports id **`0x8181b3`** (YH7789P3), which isn't in fpdoom's UMS9117 list, so `--lcd 0x8888b6` (Nokia 3210 4G, ST7789P3) is used. Backlight: `--bl_extra rgbw=0x14`.
+  - The SD attempt that "did nothing" was probably fpmenu quitting on the unknown panel. The card's `config.txt` now has these options on its first line.
 - **Payload area for a later flash boot menu:** MMIRes blocks 605–636 (4 MiB). Blocks 720–879 are partition id 8, an empty FTL area (probably the OTA download area), so not free.
 
 ## Runtime NV / FTL ("VSM", 2026-11-26)

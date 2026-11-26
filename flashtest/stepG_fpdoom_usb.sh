@@ -12,8 +12,9 @@ set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${1:-retris}"
 # Display settings for the Nokia 235 4G: same ST7789P3 panel family as the Nokia 3210 4G in fpdoom's list
-# (id 0x8888b6, "--spi_mode 1 --bl_extra rgbw=0x14"). Override with: FPARGS="..." ./stepG_fpdoom_usb.sh
-read -r -a HW <<< "${FPARGS:---spi_mode 1 --bl_extra rgbw=0x14}"
+# The 235 reports panel id 0x8181b3 (YH7789P3), which fpdoom's UMS9117 list lacks; the 3210's config
+# (0x8888b6, ST7789P3) works (Retris verified 2026-11-26). Override with: FPARGS="..." ./stepG_fpdoom_usb.sh
+read -r -a HW <<< "${FPARGS:---spi_mode 1 --lcd 0x8888b6 --bl_extra rgbw=0x14}"
 case "$APP" in
   doom)   BIN=fpdoom.bin;  ARGS=("${HW[@]}" --bright 50 --rotate 3 doom) ;;
   retris) BIN=retris.bin;  ARGS=("${HW[@]}" --bright 50 retris) ;;
