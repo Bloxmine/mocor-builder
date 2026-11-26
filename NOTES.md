@@ -914,10 +914,14 @@ way to drive it - it cannot disturb the other bits in that register.
    - Recovery itself already uses `0x402e1000` as the write-1-to-set alias of this register (keypad
      `0x100`, NAND `0x100000`, fpdoom's SD init `0x10000`, `0x400`), which independently confirms the
      SET-alias reading of the codec's `0x402e1000 = 0x60000`. None of that code touches bits 17-18.
+   - ✅ **On hardware (2026-11-26), after boot0: `AON reg0: 0xf411e400 aud 0`** - bit-for-bit the same as
+     the download-mode dump. boot0 leaves this register alone and the codec is off when recovery starts.
 2. **Do not read `0x40000000` until the gate is on.** An access to a block whose clock is gated can
    stall the bus - this project already hit exactly that with the LCD (see "Backup to SD", pitfall 2).
-   Enable through the SET alias (`0x402e1000 = 0x60000`), then read the block, then clear through the
-   CLR alias.
+   ⏳ Implemented as mocor recovery v0.5 "Advanced › Audio gate probe": SET alias
+   (`0x402e1000 = 0x60000 & ~before`), 1 ms, read `0x40000000`-`0x4000003c` under `mem_guarded()`, CLR
+   alias with the same mask, and the register shown before / on / after. Disassembly checked: those two
+   alias stores are the only hardware writes in the path. Awaiting a hardware run.
 3. Read the playback-path state handlers (`DA_CLK_S` … `LOUT_HP_S`) to get the order and values for
    the analog banks at `0x40608700` / `0x40608800`.
 4. Then a square wave out of the speaker. Read and log every register before writing any of them, and

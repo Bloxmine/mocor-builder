@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.4.1"
+#define VERSION "0.5"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -573,16 +573,99 @@ static void restore(void) {
 	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
 }
 
+/* ---- audio gate probe ----
+ * The first write in the audio work, kept as small as possible. It sets AON APB register 0 bits 17-18
+ * through the register's SET alias 0x402e1000 - exactly what the stock codec driver does (0x80a36b36,
+ * sprd_codec_state_v0.c) - reads the codec's AP-side block at 0x40000000 (+0x00..+0x3c) with data
+ * aborts caught, then clears only the bits it set through the CLR alias 0x402e2000. Nothing else is
+ * written: no flash, no NV, no analog-die (PMIC) register.
+ * A bus *stall* (as opposed to an abort) cannot be caught; if the phone freezes, take the battery out -
+ * nothing persistent has changed. */
+#define AON_REG0 0x402e0000u
+#define AON_SET  0x402e1000u
+#define AON_CLR  0x402e2000u
+#define AUD_GATE 0x00060000u			/* bits 17-18 */
+#define CODEC_AP 0x40000000u
+#define CODEC_N  16
+
+struct codec_read {
+	volatile uint32_t v[CODEC_N];
+	volatile int n;				/* words read so far: still right after a long jump */
+};
+
+static void codec_read_fn(void *p) {
+	struct codec_read *r = p;
+	while (r->n < CODEC_N) {
+		r->v[r->n] = MEM4(CODEC_AP + r->n * 4);
+		r->n = r->n + 1;
+	}
+}
+
+static void audio_probe(void) {
+	static char lines[6][31];
+	static const char *items[6];
+	menu_t m = { "Audio gate probe", items, 0 };
+	struct codec_read r;
+	uint32_t before, on, after, set;
+	int i, j, faulted;
+	char b[31], *p;
+	if (!confirm("Audio gate probe", "Sets AON bits 17-18, reads", "0x40000000..3c, clears them.")) return;
+	before = MEM4(AON_REG0);
+	set = AUD_GATE & ~before;		/* only the bits that were off; leave the rest alone */
+	MEM4(AON_SET) = set;
+	__asm__ volatile ("dsb" ::: "memory");
+	wait_ms(1);				/* let the gated clock start */
+	on = MEM4(AON_REG0);
+	r.n = 0;
+	faulted = mem_guarded(codec_read_fn, &r);
+	MEM4(AON_CLR) = set;
+	__asm__ volatile ("dsb" ::: "memory");
+	after = MEM4(AON_REG0);
+
+	for (i = 0; i < 6 && i * 3 < r.n; i++) {	/* "OO vvvvvvvv vvvvvvvv vvvvvvvv": 29 chars */
+		p = hex(lines[i], i * 12, 2);
+		for (j = 0; j < 3 && i * 3 + j < r.n; j++) { *p++ = ' '; p = hex(p, r.v[i * 3 + j], 8); }
+		items[i] = lines[i];
+	}
+	m.count = i;
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	p = str(b, "AON before 0x"); p = hex(p, before, 8); p = str(p, " aud "); dec(p, before >> 17 & 3);
+	log_line(b);
+	p = str(b, "AON on     0x"); p = hex(p, on, 8); p = str(p, " aud "); dec(p, on >> 17 & 3);
+	log_line(b);
+	p = str(b, "AON after  0x"); p = hex(p, after, 8); p = str(p, " aud "); dec(p, after >> 17 & 3);
+	log_line(b);
+	if (faulted) { p = str(b, "ABORT after "); p = dec(p, r.n); str(p, " words"); }
+	else str(b, "Read 16 words, no abort");
+	log_line(b);
+	draw(&m, -1, "RSK=back");
+	wait_back();
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+}
+
+static void advanced(void) {
+	static const char *const items[] = { "Memory test", "Audio gate probe", "Key test" };
+	static const menu_t am = { "Advanced", items, 3 };
+	int sel = 0;
+	for (;;) {
+		int c = run_menu(&am, sel);
+		if (c < 0) return;
+		sel = c;
+		if (c == 0) mem_test();
+		else if (c == 1) audio_probe();
+		else key_test();
+	}
+}
+
 static const char *const main_items[] = {
 	"Reboot system now",
 	"Run from SD card (fpdoom)",
 	"Back up to SD card",
 	"Restore from SD card",
 	"Phone info",
-	"Memory test",
-	"Key test",
+	"Advanced >",
 };
-static const menu_t main_menu = { "Main menu", main_items, 7 };
+static const menu_t main_menu = { "Main menu", main_items, 6 };
 
 int main(void) {
 	uint32_t len;
@@ -616,8 +699,7 @@ int main(void) {
 		case 2: backup(&main_menu, sel); break;
 		case 3: restore(); break;
 		case 4: info(); break;
-		case 5: mem_test(); break;
-		case 6: key_test(); break;
+		case 5: advanced(); break;
 		}
 	}
 }

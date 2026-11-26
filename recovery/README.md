@@ -14,8 +14,9 @@ power-on (`tools/bootmenu/hook.S`). It can also be started over USB without flas
 | Back up to SD card | The whole flash (135 MB) to `MOCOR/NANDxxxx.BIN` on the card, raw pages with spare, the same format as the PC dump (`dump/nand_raw_oob.bin`). A `.TXT` next to it has the CRC32. Check it on the PC with `tools/check_backup.py`. Takes several minutes; RSK cancels. |
 | Restore from SD card | Writes the **resource partition only** (blocks 445–604: theme, texts, sounds; never boot, code, settings or the menu itself). Sources in `MOCOR/`: `NAME.THM`, a theme build (Theme Studio's `mmires_pages.bin`, renamed), or `NANDxxxx.BIN`, a backup (only its resource blocks are used). The source must start with the `sres0001` container in the static page format. Each block is compared first and skipped when unchanged; otherwise it's erased, programmed and read back (one retry). |
 | Phone info | Chip id, display panel id, boot0's key scan, the DRAM size once Memory test has run, and AON APB register 0 as boot0 left it (`aud` = bits 17-18, the audio codec's enable gate; read once at startup, before any of our init, never written). |
-| Memory test | Measures the DRAM size by looking for address aliasing (see below). Writes nothing persistent. |
-| Key test | Shows each key's hardware code and keymap value. |
+| Advanced › Memory test | Measures the DRAM size by looking for address aliasing (see below). Writes nothing persistent. |
+| Advanced › Audio gate probe | Asks first. Sets AON APB register 0 bits 17-18 (the audio codec's enable gate) through the SET alias `0x402e1000`, as the stock codec driver does, reads the codec's AP-side block `0x40000000`-`0x4000003c` with data aborts caught, then clears only the bits it set through the CLR alias `0x402e2000`. Shows the register before / on / after and the 16 words. No flash, NV or PMIC writes. A bus stall can't be caught: if the phone freezes, take the battery out - nothing persistent has changed. |
+| Advanced › Key test | Shows each key's hardware code and keymap value. |
 
 ## Memory test
 
