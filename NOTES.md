@@ -745,28 +745,92 @@ What survives from that work, because it is independent of the mislabelled block
   Bit `0x4` for the watchdog is exactly what `recovery/hw.c`'s hardware-proven `wdg_reset()` sets, which
   validates the extraction method even though it does not validate the audio attribution.
 
-### Call-graph tooling
+### Call-graph attribution, and where static analysis runs out (2026-11-26)
 
-Thumb-2 `BL` decoding (334,350 call sites in this image) resolves stub callers, which is how a sequence
-can be read off in order. It found a genuine power-up ordering — `enable`, then read control, then set
-bits — but in the **charger** path, not audio. The same approach applies to the audio stubs once more of
-them are found; the limit right now is that only two audio write stubs are anchored.
+Thumb-2 `BL` decoding gives 334,350 call sites. Approximating function entries by the set of BL targets
+(60,381 functions, 210,595 edges) and taking a call site's enclosing function as the largest entry below
+it is cheap and good enough for reachability.
+
+**Better anchoring.** Matching only source *filenames* and bare identifiers missed most audio code: the
+driver's log strings are format strings. Widening to any string matching `aud|vbc|dai|sprd_codec|
+apm_codec` (minus the `msg_codec` / `gapManager` false positives) gives **62 anchored audio functions**,
+including:
+
+| Function | Anchor string |
+|---|---|
+| `0x80a06c34` | `sprd_vbc_switch_arm_ctl` |
+| `0x80a31a40` | `[AUDDRV][SPRD][SRC] __sprd_codec_fs_setting: da=%d; ad=%d; tick=%d` |
+| `0x80a31b6e` | `[__sprd_codec_level_to_gain] mode=%d; gain_level=%d; real gain=0x%x` |
+| `0x80a327dc` | `[xxxx][drv] runscript _sprd_codec_ap_drvregdbg_and(0x%08x,0x%08x,0x%08x)` |
+| `0x80a33f68`, `0x80a3404a` | `_sprd_codec_ap_dc_calibration` |
+
+So sample-rate setting, gain mapping and DC calibration are all located by name.
+
+**`0x40608c08` is confirmed not audio.** Reverse reachability from each of its setter stubs:
+
+| Bits | Stub | Functions that reach it | Anchored-audio among them |
+|---|---|---|---|
+| `0x40`+`0x80` | `0x80a22afa` | 9 | **0** |
+| `0x80`+`0x200` | `0x80a2e2c2` | 8 | **0** |
+| `0x2` | `0x80be1cee` | 7 | **0** |
+| `0x8` | `0x80a3267e` | 1 | **0** |
+| `0x4` | `0x80e58b98` | 29,498 | 59 (meaningless) |
+| `0x20` | `0x80c5f408` | 29,498 | 59 (meaningless) |
+
+The two bits audio can reach are reachable from half the kernel, so reachability says nothing about
+them; the rest are reachable from under ten functions, none of them audio. That is positive evidence
+for the retraction above, not just absence of evidence.
+
+Also softened: bit `0x4` was called "the watchdog bit" because `recovery/hw.c`'s working `wdg_reset()`
+sets it. Its one caller anchors to `PS/stack/las/l2/mac_hh/mac_hh.c`, so it is a **shared analog-die
+enable** that the watchdog path happens to need - not watchdog-specific. Bit `0x40`'s second setter
+(`0x80ddbb3e`) anchors to `wl1c_rfic.c`, so the earlier "charger" guess for that helper is also
+unproven; what is solid is only that neither is audio.
+
+**New attributed register:** `0x40608c14`, one hop from the `chip_drv/…/ana/sc2720/…` anchor.
+
+### Where this stops: the codec is driven from RW data
+
+Scanning for register scripts finds a plausible `{reg, value}` init table, twice over:
+
+```
+file 0xb7c954 and 0xba1540 (identical):
+  0x4060860c : 0x142    0x40608610 : 0x111    0x40608614 : 0x142
+  0x40608618 : 0x142    0x40608600 : 0x140    0x40608640 : 0x301
+```
+
+and a PMIC register list at `0xb699f8` / `0xb90fd8` (`0x40608c08`, `0x406081c8`, `0x40608df4`,
+`0x406081b8` - that last one is the backlight register `recovery/hw.c` already drives).
+
+**No code references any of them**, by literal pool or plain pointer. They sit near the end of the
+11.9 MiB image, which is the **initialized RW section**: it is copied to RAM at boot, so pointers to it
+hold *runtime* addresses in the `0x817xxxxx` region (the single biggest pointer cluster in the image),
+not `file_offset + 0x80a05e00`. Static literal-pool attribution cannot follow that.
+
+That is the blocker, and it is the same problem already solved once for boot0, whose scatter table at
+`0xd29c` maps its RW data to `0x0`–`0x10a4` (see "Boot menu key" above).
+
+**Next step, concretely:** find the kernel's scatter / RW relocation table, so image-tail addresses can
+be translated to their runtime `0x817xxxxx` addresses. Then the tables above get users, the users get
+anchored, and the codec's register script becomes readable. Until that is done, the audio register map
+stays at what is listed in the graded table: `0x40608e24` certain, `0x40608c00` and `0x40608c14`
+audio-reachable, the rest candidates.
 
 ### Next steps
 
-1. **Find more anchored audio code.** Only two audio write stubs are anchored so far, which is too few
-   to build from. The unexplored anchored regions are `0x0ebb98`–`0x0ec230`, `0x253fc6`–`0x254924`
-   (`audio_api.c`) and `0x02e1fa`–`0x02e306` (`_sprd_codec_ap_dc_calibration`); walk out to real
-   function boundaries rather than guessing windows.
-2. **Find the audio enable bit** in `0x40608c08`. The candidates not yet attributed are `0x2`, `0x8`,
-   `0x20`, `0x80`, `0x200`. `0x80` and `0x200` are set from around file `0x284c4`, which is worth
-   identifying first.
+1. **Resolve the kernel's scatter / RW relocation table** so image-tail data tables can be mapped to
+   their runtime `0x817xxxxx` addresses. This is the blocker for everything below it, and boot0's
+   equivalent (`0xd29c`) is already understood.
+2. Then re-run the attribution: the `{reg, value}` table at file `0xb7c954` gets users, and the
+   `__sprd_codec_fs_setting` / `_sprd_codec_level_to_gain` / `_sprd_codec_ap_dc_calibration` functions
+   can be read against it.
 3. Work out the VBC side: where the sample FIFO/DMA is, from `sprd_vbc_switch_arm_ctl` (`0x000bc8`),
    `0x40608e24` and `TB_VBC_AFIFO_ERR_INT` (`0xa79cb0`).
-4. Then a square wave out of the speaker from mocor recovery. ADI reads and writes are already proven,
-   so the risk is confined to writing wrong PMIC values - the one class our flash guards don't cover.
-   **Read and log every register before writing any of them**, and do not write a bit whose owner is
-   unidentified: on this chip the same register block holds the charger and the watchdog.
+4. Only then a square wave out of the speaker from mocor recovery. ADI reads and writes are already
+   proven, so the risk is confined to writing wrong PMIC values - the one class our flash guards don't
+   cover. **Read and log every register before writing any of them**, and do not write a bit whose
+   owner is unidentified: on this chip the same register block holds the backlight, the charger, an RF
+   path and the watchdog's enable.
 
 ## Open questions
 
