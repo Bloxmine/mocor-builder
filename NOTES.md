@@ -1,0 +1,378 @@
+# Nokia 235 4G (2024), TA-1614: firmware research notes
+
+Goal: dump the firmware, understand it, and eventually customize fonts, icons and sounds (see [PLAN.md](PLAN.md)).
+
+Last updated: 2026-11-25. **Status: verified full NAND dump (main + OOB), resource container decoded, 1353 of 1356 images extracted to PNG.**
+Nothing has been written to the phone. Every step so far has been read-only.
+
+## The phone
+
+| Property | Value |
+|---|---|
+| Model | Nokia 235 4G (2024), made by HMD |
+| Model code | TA-1614 (EU / rest of AMEA & APAC variant) |
+| SoC | Unisoc T107, part of the UMS9117 (T117) family for 4G feature phones. Cortex-A7. |
+| Chip ID (from custom FDL1) | `0x98180001` |
+| Flash | 128 MiB SPI-NAND, 2 KiB pages + 64 B spare, 128 KiB blocks, no bad blocks |
+| NAND ECC | **Controller BCH**: per 1 KiB sector, 32 B spare = `ff` + 3 B tag + 21 B parity (likely BCH-12/GF(2¹⁴)). On-die ECC is **not** used. |
+| OS | Unisoc MOCOR RTOS with the Series 30+ UI. UI resources live in an `sres0001` container. |
+| Boot ROM | `SPRD3`, meaning **no secure boot** in the boot ROM |
+| Boot chain | boot0 → boot1 → images, all DHTB with RSA-2048 signatures (sign_type 1 = key hash embedded) |
+| Official firmware (.pac) | Not publicly available. Not needed. |
+
+## How to talk to the phone
+
+### Download mode
+
+1. Unplug USB. For **reading**, the battery can be out. For **writing**, keep the battery **in**, but take it out and back in first so the phone is fully off. With the battery out, erasing a block that holds data browns out the USB-only supply and resets the phone (2026-11-25). Download mode works with the battery in.
+2. Start `spd_dump` first, so it is already waiting when the phone appears.
+3. **Hold `*`** and plug in USB. The phone shows up as `1782:4d00`.
+
+Each `spd_dump` run needs a fresh replug.
+
+If you see `ver expected` and the phone keeps connecting and disconnecting, either the battery is in or the key is wrong.
+
+### Handshake test (sends nothing)
+
+```sh
+cd spreadtrum_flash_ilya
+./spd_dump --verbose 1 --wait 300 fdl /nonexistent 0x6200
+```
+
+Expected output: `BSL_REP_VER: "SPRD3\0"`.
+
+### Full raw dump: the correct method
+
+```sh
+./spd_dump --verbose 0 --wait 300 \
+  fdl ../loaders/t117_fdl1_raw.bin 0x6200 \
+  blk_size 0x840 read_flash 0xf0000001 0 0x8400000 ../dump/nand_raw_oob.bin \
+  2>&1 | tee ../dump/nand_raw_log.txt
+```
+
+`0xf0000001` reads each page as 2048 B main data plus 64 B spare. Split the result into `nand_raw.bin` (main) and `nand_raw.oob` (spare) with a small script, the one inline in this session's history. Then verify:
+
+```sh
+python3 -I tools/dhtb.py dump/nand_raw.bin    # all 5 images must say "hash OK"
+```
+
+> ⚠️ **Don't use on-die ECC.** The stock PR #46 loader (`t117_fdl1_nand.bin`, feature `0xB0 = 0x10`) turns the chip's own ECC on. That ECC then "corrects" pages written with the controller's BCH, corrupting about 20% of them (`backup/nand_ondie_ecc_CORRUPT.bin`). Always use `t117_fdl1_raw.bin`.
+
+### Building the loaders
+
+The source is [PR #46](https://github.com/ilyakurdyukov/spreadtrum_flash/pull/46) (raw SPI-NAND reading, unmerged) in the worktree `spreadtrum_flash_pr46/`. It has two local changes:
+- **`aeabi.s`** (and `aeabi` added to `SRCS`): `__aeabi_uread4`/`uwrite4`, which bare-metal clang doesn't provide.
+- **`nand.c`**: `NAND_CFG_B0` sets the value written to feature register `0xB0`. The default `0x10` turns on-die ECC on; `0` reads raw.
+
+```sh
+cd spreadtrum_flash_pr46/t117_fdl
+make clean
+make CC="clang --target=armv7a-none-eabi -fuse-ld=lld -Wno-unused-command-line-argument" \
+     OBJCOPY=llvm-objcopy EXTRA_CFLAGS=-DNAND_CFG_B0=0
+cp t117_fdl1.bin ../../loaders/t117_fdl1_raw.bin
+```
+
+## NAND map
+
+| Offset | Content |
+|---|---|
+| `0x0000000` / `0x0020000` | boot0 (DHTB, signed), two copies |
+| `0x0040000` | boot1 (DHTB, signed) |
+| `0x0080000`–`0x1980000` | various areas, unidentified so far: NV (IMEI, calibration), config, file systems |
+| `0x19a0000` | ps / kernel image: DHTB, 11.9 MiB, signed, sign_type 1 |
+| `0x27a0000` | MMI / app image: DHTB, 11.5 MiB, signed, sign_type 0. Contains the font engine (`spml_font*.c`). |
+| `0x37a0000` | **`sres0001` resource container**, about 7 MiB. Not a DHTB image. |
+| `0x5680000`–`0x8000000` | more small areas, unidentified so far (user data / file system?) |
+
+## The `sres0001` resource container
+
+Parsed by `tools/sres.py`, extracted by `tools/extract.py`:
+
+- **Header:** magic, version `0x10400`, offset of `tres0001`, then tagged blobs `{tag, offset, size}`:
+  - `logo` ×2: the boot logo, a 240×320 RLE BMP
+  - `lang`: the 12 UI languages
+  - `cscs`: 532 symbolic image names
+- **`tres0001`:** a list of 58 module offsets. Each module header has 8 × `{offset, count, size}`, one per resource type:
+  - 0: images
+  - 1: animations (`SMOV`)
+  - 3: strings, as per-language tables
+  - 4: fonts (module 0 holds an 87 KB `sfon`/`latn` font)
+- **Image table:** `{u32 table_off, u32 data_off}`, then `count` × `{u16 w, u16 h, u32 format, u32 size}`, then `count` × u32 data offsets (relative to the module).
+- **Image formats:**
+
+  | Magic | Count | Status |
+  |---|---|---|
+  | `BM` | 480 | ✅ Unisoc RLE BMP (compression `0x1003`, RGB565) |
+  | `ABMP` | 341 | ✅ palette + alpha, raw bit-packed indices |
+  | `ABMR` | 384 | ✅ palette + alpha, RLE |
+  | `sabm` | 147 | ✅ raw BGRA, or a wrapper around ABMP/ABMR |
+  | `SJPG` | 3 | ✅ JPEG scan without headers: standard Huffman tables, 4:2:2, the phone's own quantisation tables (5 quality levels at kernel `0xb083ec`/`0xb0852c`; header +8 = level) (`tools/sjpg.py`) |
+  | `SGIF` | 1 | ✅ 12-byte header + standard GIF |
+
+  The RLE BMP row stream is a series of tokens `[lit u8][run u8][lit × px][run color]`, with `00 00` marking the end of a row (`tools/sprd_bmp.py`).
+
+  The `ABM?` format comes from the decoder in the kernel image (`alpha_res_decoder.c`, header parser at `0x80caa8ce`, raw path at `0x80caa4b4`, RLE rows at `0x80ca9980`). It is documented in `tools/sprd_abm.py`:
+  - **Header:** BE w, h, A (opaque palette entries) and B (alpha palette entries), then top/left/bottom/right margins.
+  - **Palette:** index 0 is transparent and isn't stored. Then (A+B−1) BE RGB565 colours, followed by B alpha bytes.
+  - **ABMP pixel data:** indices LSB-first in big-endian u16 words.
+  - **ABMR pixel data:** a u32 token-stream length, `[lit][run]` tokens, then indices LSB-first in **little-endian** u16 words.
+- **Load addresses:** the kernel DHTB file loads at `0x80a05e00` (data at `0x80a06000`); the MMI DHTB loads at `0x88000000`.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `backup/` | **Read-only** reference copies plus `SHA256SUMS`. `nand_raw.bin` (main) and `nand_raw_oob.bin` (main + spare) are the good dumps. **Copy these off this machine.** They contain the IMEI and calibration data. |
+| `dump/` | Working copies, logs and test reads |
+| `extracted/` | Browsable extract. Open `extracted/gallery.html`. Has its own README. |
+| `tools/sres.py` | `sres0001` parser |
+| `tools/sprd_bmp.py` | RLE BMP decoder |
+| `tools/extract.py` | Full extractor |
+| `tools/dhtb.py` | DHTB hash checker |
+| `tools/sprd_abm.py` | ABMP/ABMR/sabm decoder |
+| `tools/sres_strings.py` | String table decoder |
+| `tools/webapp/` | Theme Studio web app (server.py + static/) |
+| `tools/nth_import.py`, `tools/imgfit.py` | S40 .nth theme importer; shared image resize/theme-folder helpers |
+| `tools/s60page.py` | Shared Symbian S60 page frame + assets for the generated pages (gallery, discoveries) |
+| `tools/discoveries.py` | Builds `extracted/discoveries.html`: apps, games, hidden menus, secret codes, online services, leftovers (API keys redacted) |
+| `flashtest/` | First hardware write test, one script per step: build loader → read-only check → erase/rewrite unused block 636 → restore original MMIRes → theme → menu patch (+ undo). Original blocks cut from the backup, `verify.py` compares read-backs. |
+| `tools/flash_plan.py` | Prints the spd_dump write/restore/verify commands for a build |
+| `tools/sres_pack.py`, `tools/build_mmires.py` | Container rebuilder, and the theme builder (images, font, sounds → NAND pages + preview) |
+| `tools/sfon.py`, `tools/ttf2sfon.py` | Phone font parser/encoder/TTF exporter, and the TTF/OTF → sfon converter |
+| `tools/bch_find.py`, `tools/nand_ecc.py` | NAND BCH identification, and spare-area generator/checker |
+| `loaders/` | `t117_fdl1.bin` (upstream, boot ROM and RAM only), `t117_fdl1_nand.bin` (on-die ECC, **don't use**), `t117_fdl1_raw.bin` (correct) |
+| `spreadtrum_flash_ilya/` | spd_dump source and build |
+| `spreadtrum_flash_pr46/` | PR #46 worktree with our changes |
+| `spreadtrum_flash/` | TomKing062's fork, unused. Can be deleted. |
+
+## Theme Studio (web app)
+
+```sh
+python3 -I tools/webapp/server.py        # then open http://127.0.0.1:8235/
+```
+
+A local web app (Python standard library, listens on 127.0.0.1 only). It has:
+- browsing for every module's images and texts (12 languages)
+- drag-and-drop replacement of icons and wallpaper, uploading a TTF/OTF font, and replacing sounds
+- resize modes for images whose proportions don't match the slot: **zoomed in** (fill + crop), **stretched**, or **fit** (bars; black for wallpapers). There's a preview dialog on upload, and the mode can be switched later from the tile (originals are kept in `themes/<name>/originals/`)
+- a **simulated 240×320 screen** (idle, main menu, settings list, text) built from the real resources, the theme's overrides and the *converted* font, in any of the 12 languages, controlled with the arrow keys
+- build: MMIRes NAND pages + verification + the exact `spd_dump` flash commands
+- **main-menu editor** (tab *Menu icons → Main menu*): hide apps (for example the games), reorder them, or add apps that aren't on the stock menu (Music, Calendar, Calculator, Recorder, Torch, Counters). This builds `mmi_block_330.bin`, a one-block patch of the MMI app, and adds its write and restore commands to `flash_commands.txt`. The grid and big-icon menu icons (76×76 and 160×160) are edited there too.
+- the simulator follows photos of a stock phone: real 3×3 menu with the tinted selection ring, "no SIM" status icons, battery outline, ≡ / ← softkey icons, and the lock screen (clock, date, one line per SIM, Unlock)
+
+Themes are stored in `themes/<name>/` (the same folder layout `build_mmires.py` uses). It never talks to the phone.
+
+The interface is styled after Symbian S60:
+- glossy status pane, tabs, list highlights and buttons
+- **Options / Back** softkeys, with an S60-style options menu
+- icons from **FatCow Farm-Fresh** (CC BY 3.0, fatcow.com; the 43 icons used are in `tools/webapp/static/vendor/fatcow/`, licence in its `readme-fatcow.txt`)
+- **Nokia Sans** if it's installed locally. It's proprietary, so it isn't bundled; otherwise the interface falls back to Tahoma, Verdana or DejaVu Sans.
+
+## Texts, colours and boot logo (Theme Studio)
+
+- **Texts:** module → *Text* tab. Edit any of the 8,343 strings in the language selected above the simulator. Stored in `themes/<name>/texts.json`. The rebuilder appends edited strings to that language's pool and fixes the pool size (in words) and the offsets. With no edits, the rebuild is byte-identical.
+- **Colours:** the *Colours* tab lists the 55 `COLOR_RES_*` UI colours (common module, type 6, RGB565), with name, stock value and a picker. Stored in `themes/<name>/colors.json`. The simulator uses the title, menu, softkey, idle-clock/date, list, highlight and text colours.
+- **Boot logo:** a tile in *Status & idle* (with resize modes), plus the simulator's *Boot* screen. It's encoded as a Unisoc RLE BMP (`sprd_bmp.encode`, byte-identical on the stock logo) and written to both logo copies; the descriptor after each logo is regenerated.
+
+## Importing Series 40 themes (.nth)
+
+Put `.nth` files anywhere under `nth/`. Theme Studio's **S40 themes** tab lists them, with previews and what each contains. **Import as new theme** or **Apply to <current theme>** converts them. From the command line:
+
+```sh
+python3 -I tools/nth_import.py --list                      # what's in nth/
+python3 -I tools/nth_import.py nth/…/AnimalLife.nth my-s40-theme
+```
+
+Both descriptor formats are supported: `theme_descriptor.xml` (THEME 2.0) and `theme.xml` (XML 3.0). What gets converted:
+
+| S40 theme | Nokia 235 |
+|---|---|
+| menu items: messages, contacts, callregister, gallery, media (S40's camera hub → Camera, or Video if the theme also has a camera icon), camera, settings, organizer, applications (toolbox → Extras, or Games if the theme also has extras), extras, services/goto, simatk | the matching 235 main-menu icons (48×48, fit). Each import opens a **mapping dialog** where every S40 icon's target can be changed or skipped. |
+| wallpaper (main display) | default wallpaper, module 39 #0 (zoomed in) |
+| grid highlight | menu selection ring (76×76) |
+| idle status-area background | status bar (240×32, stretched) |
+| ringtone / msg_alert | kept in `themes/<name>/imported_tones/`, assigned to a slot under **Sounds** (AAC/AMR → MP3 via ffmpeg) |
+
+Notes:
+- For each icon the importer tries the grid icon, then the animated grid icon (first GIF frame), then the list icon.
+- It skips transparent placeholders (many themes hide static icons behind an animated one).
+- Things without a 235 equivalent are listed in the import report: push-to-talk, the menu background, Flash/M3G animations, softkey bars and colours.
+- Imported images keep their originals, so the resize mode can be changed afterwards.
+
+## Making a theme from the command line (offline; nothing is written to the phone yet)
+
+1. Extract: `python3 -I tools/extract.py dump/nand_raw.bin extracted`, then browse `extracted/gallery.html`.
+2. Make a theme folder that mirrors the extract. Copy any image you want to change, for example `extracted/resources/module_00/images/0123_48x48.png` → `mytheme/module_00/images/0123_48x48.png`, and edit it. It may have transparency, and it gets resized to the original size if needed.
+3. Build:
+   ```sh
+   python3 -I tools/build_mmires.py dump/nand_raw.bin build/ --theme mytheme --font MyFont.ttf \
+       --sound 0:4=my_ringtone.mp3        # optional; MODULE:INDEX from extracted/sounds/module_MM_III.*
+   ```
+4. Check `build/preview/gallery.html`. It's a full extract of the *built* partition, so it shows exactly what would be written. `build/report.txt` lists the changes and the verification.
+5. `build/mmires_pages.bin` holds the raw NAND pages (data + BCH spare) for NAND `0x37a0000`. They're ready to write as soon as a write-capable loader exists (PLAN Phase 3; use a spare phone first).
+
+## Write-capable loader (hardware-tested on block 636, 2026-11-25)
+
+**Status:** hardware-verified. Block 636 (padding) was erased, rewritten and read back identical; then the whole original MMIRes (192 blocks, 26 MB) was written and verified with 0 differences, and the phone booted normally. Writing needs the **battery in**: with USB power only, the phone resets on the first erase of a block that holds data. The loader erases each block just before writing its first page (`write_data` with whole blocks; no long erase bursts). The scripts are in `flashtest/`.
+
+Lesson learned: the boot ROM's way of running NANDC micro-programs (auto-DMA mode `[4] = 0x01000070`, wait on `[0]` bit 31) only works for page reads. Programs without data DMA (feature get/set, erase, status) hang the controller in that mode. The write path now copies the stock kernel driver (`nfc_drv.c`):
+- clear `INT[0x10]` bits 8..11 before each start, then wait for bit 24 (done) or bit 27 (error → write 2 to `[0]`);
+- feature get/set: `[4]=0x2`, `[8]=0x3000`, `[0xf8]=0x2`, with the result in `0x19c`;
+- erase and busy-poll: `[4]=0x8102`, `[8]=0x3000`, `[0xf8]=0x3a`;
+- status read: `[4]=0x8002`;
+- page program (DMA): `[4]=0x01008178`, `[8]=0x0a1f33ff`, `[0xf8]=0x3a`.
+
+Diagnostics: `read_flash 0xf4000000 0 0x100` (chip ID, features, last erase/program details); `flashtest/decode_diag.py` prints them. Chip ID reads `7f735858` (vendor not identified yet).
+
+Earlier notes:
+
+`spreadtrum_flash_pr46/t117_fdl` with `WITH_NAND_WRITE=1`. Modelled on the stock kernel NANDCTL micro-programs, found at kernel `0x80b11974` (erase) and `0x80b12126` (program):
+- erase is `06 · d8 + row`
+- program is `06 · 02 + col · 0x2000` (DMA main) `· 84 + col 0x800 · 0x4000` (DMA spare) `· 10 + row`, with a status poll
+
+Before either, it unlocks the chip (feature `0xA0 = 0`) and sets `0xB0` (ECC) as configured.
+
+Protocol (through stock `spd_dump` commands):
+- `erase_flash 0xf3000000|block count` erases blocks.
+- `write_data 0xf2000000|first_page 0 size file` with `blk_size 0x840` sends one raw 2,112-byte page (data + spare) per packet.
+
+Safety:
+- Compile-time **block range guard**: only blocks 445–636 (MMIRes) by default.
+- Refuses blocks whose bad-block marker is set.
+- Checks the E_FAIL and P_FAIL status bits.
+
+Build (the sources pass a clang syntax check, but haven't been built here):
+```sh
+cd spreadtrum_flash_pr46/t117_fdl && make clean
+make CC="clang --target=armv7a-none-eabi -fuse-ld=lld -Wno-unused-command-line-argument" OBJCOPY=llvm-objcopy \
+     EXTRA_CFLAGS="-DNAND_CFG_B0=0 -DWITH_NAND_WRITE=1"
+cp t117_fdl1.bin ../../loaders/t117_fdl1_write.bin
+```
+`python3 -I tools/flash_plan.py build/mmires_pages.bin backup/nand_raw_oob.bin` prints the write, restore and verify commands. **First test on a spare phone: restore the stock partition, verify by read-back, then boot.**
+
+## Partition table (from boot1, 2026-11-25)
+
+boot1 at file offset `0x24408` holds 22 entries of `{u32 flags, u32 start_block, u32 num_blocks, u32 id}`, in 128 KiB blocks. Flag `0x0100` = raw static partition, `0x0001` = FTL-managed.
+
+| Partition | NAND range | Size |
+|---|---|---|
+| boot0 | `0x0000000` | 0.25 MiB |
+| boot1 | `0x0040000` | 0.25 MiB |
+| other static partitions | `0x0080000`–`0x0fa0000` | |
+| FTL (NV / file system) | `0x0fa0000`–`0x19a0000` | |
+| ps / kernel | `0x19a0000` | 14 MiB |
+| MMI app | `0x27a0000` | 16 MiB |
+| **MMIRes** | **`0x37a0000`–`0x4fa0000`** | **24 MiB**, of which 7 MB is used |
+| further partitions | `0x4fa0000`–`0x6e00000` | |
+| user / FTL | `0x6e00000`– | rest of the flash |
+
+## Resource container: complete layout (2026-11-25)
+
+- The **`tres` header** has its module list at `+0x14`, not `+0x18`. **Module 0 is the COMMON module**, holding:
+  - 1,264 shared images: main menu, status bar…
+  - 66 sounds: 48 MIDI, 9 MP3, 7 WAV, 2 empty placeholders
+  - 4,676 strings
+  - 430 data items, a colour table and small records
+
+  App modules are 1–59. ⚠️ Module numbers from earlier in the session (before this fix) are one lower.
+- **Module:** a header of 8 × `{off, count, size}`, then the type blocks **back to back, 4-byte aligned**. Modules follow each other with no gaps, and the last one ends where the `logo`/`lang`/`cscs` blobs begin (each logo is followed by a 12-byte descriptor `{u16 w, u16 h, u32 1, u32 size}`).
+- **Every offset inside a block is module-relative**, so a block that moves must be relocated:
+  - type 0 (images) and type 1 (animations): `tbl, data, …, data offset list`
+  - type 2 (sounds: `{kind 0=MIDI/5=WAV/6=MP3/11=empty, size, off}`) and type 5 (data): `{kind, size, off}`
+  - type 3 (strings): per-language table pointers and string offsets
+  - type 4 (fonts): `{0, tbl}` + per-language `{size, off}`
+  - type 6 (colours) and type 7: no offsets
+- **Padding bytes** of the stock resource tool: images `0xAD`, sounds `0xCD`, fonts `0xDD`.
+- **`tools/sres_pack.py`** rebuilds the container **byte-identically**, also after re-serialising every image, sound and font block. A test replaced an image in module 0 and the font: of 11,042 resources, exactly the 13 intended ones changed, and everything else still decodes identically.
+- **`sprd_abm.encode_abmp`** (PNG → ABMP) is lossless on all 1,897 stock ABM images. It has an exact palette, with automatic reduction above 4,096 colours.
+
+## Strings and font (2026-11-25)
+
+- **Strings (resource type 3):** one `{u32 table_off, u32 ?}` pair per language (12), then per language one u32 offset per string. A string is Latin-1 NUL-terminated, or `80 00 <u16le byte len> <UTF-16LE>` when it needs other characters (Turkish `ş ğ ı`, …). That gives 3,667 strings × 12 languages, all decoded (`tools/sres_strings.py`). They're extracted to `extracted/resources/module_NN/strings.tsv` and `strings_all.csv`, and they label the modules in the gallery.
+- **Font (module 0, type 4): fully decoded, and a converter exists.** A single 87 KB `sfon` serves all 12 languages. It is **Noto Sans Regular** (an older 2.x build), subset to 1,360 characters with the original glyph IDs. The renderer is Unisoc's `spml` vector engine (loader at MMI `0x889849e8`). Format, all big-endian (`tools/sfon.py`):
+  - **File header:** `"sfon"`, version 1, script `latn`, format 3, number of sub-fonts, unitsPerEm 1000, cmap offset (`0x2c`), four optional table offsets (all 0), sub-font record offsets.
+  - **`cmap`:** a standard TrueType cmap (3,1 format 4), unchanged.
+  - **Sub-font record:** a 0x22-byte header (`+0x10` default advance/32 = 19, `+0x1a` number of glyphs, `+0x20` number of segments). Then `seg_end[]`, `seg_start[]` and `seg_base[]` (u16, mapping glyph ID to a dense index), then `u32 glyph_offset[]`, counted from record + 0x20.
+  - **Glyph:** `b0` flags (0x02 always set, 0x08 means an advance byte follows, 0x01 means composite), then `adv32` = floor(advance/32), defaulting to the record value.
+    - *Simple glyphs:* a flags byte (07, or 03 when empty), u8 point count, u8 contour count, then **TrueType `glyf` flags, x deltas and y deltas** (zero deltas are written as short +0; the "same" shortcut is never used), then u8 contour ends. There is no bounding box and there are no instructions; a glyph has at most 255 points.
+    - *Composite glyphs:* `00`, u8 component count, then **TrueType component records**, including scale and 2×2 transforms.
+  - **Verified:** all 1,420 glyphs re-encode byte-exact, and the whole 87 KB file rebuilds byte-identical (`build_sfon`).
+  - **`tools/ttf2sfon.py`** converts any TTF/OTF into this format. It keeps the stock character set and falls back to stock glyphs for characters the source font lacks. Tested with Fira Sans and Liberation Serif: both re-parse cleanly and render correctly. They come out larger (143–159 KB), because composites are decomposed; keeping composites is a possible optimisation.
+  - **Still unknown:** the other record-header fields (probably vertical metrics), currently copied from the stock font. A bigger font also means the `sres` container has to be repacked.
+
+## Integrity and write feasibility (2026-11-25)
+
+- **Secure boot is ON (measured 2026-11-25, eFuse dump).** eFuse block 0 = `0x003fffc0`, so bits 6..21 are all ones with block 1 bit 1 clear. Blocks 3..10 hold a 256-bit key hash. Every stage applies this rule before it verifies the next image: boot ROM `0xffff2394`, boot0 `0x7b12`, boot1 `0x80103daa`, kernel `0x80b078ba`. So boot0 → boot1 → kernel → MMI app are all RSA-verified.
+  - *Hardware proof:* any change to the MMI app image (even one letter in a debug string, with or without a recomputed SHA-256) makes the phone boot-loop at the HMD logo. Restoring the original blocks fixes it.
+  - *Why our loader runs anyway:* ilyakurdyukov's T117 FDL1 uses a **dummy signature**. The header declares size 0, followed by a crafted certificate and RSA key at 0x200 (`start.s`, `.else // dummy signature`), which the boot ROM's check accepts. That's a boot-ROM weakness in download mode, not "secure boot off".
+  - *Earlier note (wrong):* I had concluded "fuse off" from the boot ROM accepting the loader. The eFuse dump disproved that.
+  - **What can be changed:** MMIRes (themes, fonts, texts, colours, sounds, boot logo) is not signed; this is proven on hardware. Code (MMI app, kernel, boot) can't be changed without a signature bypass.
+- **Recovery is always possible:** download mode (battery out, hold `*`, plug in USB) lives in the boot ROM, so a bad boot0/boot1/kernel/MMI write can always be undone over USB with the backup.
+- **The MMIRes / `sres0001` container is not signed or checksummed.** It isn't a DHTB image, has no hash or CRC field, and is followed only by `FF` padding. No verification messages mention it. The kernel reads it directly (`prod_param.c` looks up `logo` inside `sres`). A Nokia 225 4G user reports writing a modified resource partition back. A real test on a spare phone is still the final proof.
+- **Static partitions sit 1:1 on the flash, with no FTL mapping.** Every page in boot1, kernel, MMI app and MMIRes has the same spare tag `d4 40 ff`. Only the area at about `0xfa0000`–`0x1880000` (NV / file system) is FTL-managed, with per-page tags.
+- **NAND ECC solved:** BCH over GF(2¹⁴), primitive polynomial `0x6111`, t = 12. The sector bytes go in reversed, and the parity is stored MSB-first in spare bytes 4–24. All 78,305 programmed sectors of the dump match (**0 bit errors**). `tools/nand_ecc.py` regenerates the spare area of all 3,584 MMIRes pages byte-for-byte.
+  - In practice, a modified MMIRes can be written as raw pages (data + generated spare), once a write-capable loader exists.
+- **Built-in updaters found:** the kernel has a `.pac` installer (`WFOTA_Load` / `TF_Load`: "Download MMIRes / KernelImg / UserImg / NV…", with checks on .pac version, product name, size and CRC), plus an over-the-air updater (`mmiwota_update.c`). The `TF_Load` (microSD) path could become a USB-free install route. How it's triggered is still unknown.
+- **LCD controller:** ST7789P3 (three panel variants in the driver list). Useful for the emulator.
+
+## Main menu (2026-11-25)
+
+The real main menu is defined in the MMI app, not in the resources:
+
+- **`s_mainmenu_item_data[2][50]`** at MMI file offset `0x1aa3bc` (address `0x881aa3bc`), 24-byte rows: `{u32 menu_id, u32 text_id, u32 icon, u32 icon2, u32 handler, u32 0}`.
+  - Style 0 (grid): `icon` = 76×76 `IMAGE_MAINMENU_ICON_n` (common images 1188–1218); `icon2` = the shared highlight (`0x400000df`, image 222).
+  - Style 1 (one big icon): `icon` = the 240×180 backdrop (image 1250); `icon2` = a 160×160 icon (images 1219–1249).
+  - 33 rows are used: Call logs, Contacts, Gallery, Internet, Messages, Camera, Facebook, Radio, Alarm, Music, Football cup, Settings, Files, Extras, Himalaya, Alipay, Videos, Cloud Phone, SIM ATK1/2, Racing Attack, Doodle Jump, Crossy Road, Ninja Up, Air Strike, Snake, Arrow Master, Blackjack, Calendar, Calculator, Recorder, Torch, Counters.
+- **Resource IDs in code** are `0x40000000 | module << 16 | (index + 1)`. For example, text `0x40000006` is common-module string 5 ("Call logs").
+- **Shown items and order** come from **NV item `0x2a8`** (408 bytes: `u32 count[2]; u32 menu_id[2][50]`), read by `MMIMAINMENU_InitMenuIdArray` (`0x8853ac3e`). Each configured `menu_id` is looked up in the table; an ID with no matching row is skipped. Stock (23 slots): Call logs, Contacts, Gallery, Internet, Messages, Camera, Settings, Snake, Radio, Videos, Alarm, Files, Extras, Racing Attack, Blackjack, Doodle Jump, Arrow Master, Football cup, Crossy Road, Ninja Up, Air Strike, SIM ATK1, SIM ATK2.
+- **Where the NV lives:** in the factory NV image at NAND `0x80000`, with a mirror at `0x1a0000` (`{u16 id, u16 len, data}` records after a 4-byte header; item `0x2a8` at `0xb1f14`). There is also a runtime copy in the FTL area (`0x1484008`).
+- **The NV route (no code changes; the app image is signed):** `tools/nv_menu.py` writes a new copy of NV item 0x2a8 into the runtime NV area, the way the firmware updates NV itself. Details:
+  - *Record format:* a 1 KiB FTL sector holds `{u32 check, u16 id, u16 len, u32 version=1, data}`, padded with 0xff. `check` = (`~onesum16(data)` << 16) | `~(id+len+version)`. This is verified on 333 of 342 items; building the stock list reproduces the original sector byte for byte.
+  - *Sector spare:* `ff`, 3-byte FTL tag, 21-byte BCH parity, 3 meta bytes. The BCH also covers tag and meta, which adds a per-tag constant; it's taken from the current copy.
+  - *Which copy wins:* within a block, the copy on the highest page. The firmware appends item 0x190 like this at boot.
+  - *Writing:* the new copy goes on the first blank page after the current copy. The loader's append mode (`write_data 0xf5000000|page`) only accepts FTL-area pages that are completely blank, so it never erases.
+  - *Scripts:* `flashtest/stepN1_read_nv.sh` (fresh read) and `stepN2_nv_menu.sh [--stock]`.
+- **The saved list, item `0xca0` (hardware result 2026-11-26).** `InitMenuIdArray` first loads a *saved* menu-ID list: MMI user-NV id `0x1e`, which is real NV item `0xca0`, 400 bytes = 2 × 50 IDs, stored at NAND `0x16d7000` (block 182, page 46). It only builds the list from 0x2a8 (and saves it) when 0xca0 doesn't exist. The count, though, comes from 0x2a8 every time. So the phone shows the **first count(0x2a8) entries of the saved list**, minus the SIM-toolkit entries when there's no SIM.
+  - *Solved (2026-11-26):* `tools/nv_menu.py` writes **both** items, so any layout works (hide, reorder, add built-in apps). The new 0xca0 copy goes into vBlk 30's active log block (see "Runtime NV / VSM" below).
+  - *Hardware-verified 2026-11-26:* the reordered layout (Camera moved before Internet) shows on the phone. VSM had moved vBlk 30's active log block from 168 (dump) to 172 by then; the tool found it from the fresh read.
+  - *First attempt:* a 15-entry list (13 items + 2 SIM toolkit) showed 13 items + Racing Attack + Blackjack, which are saved-list entries 14 and 15.
+- **Hiding needs a code fix (found on hardware: boot loop).** `MMIMAINMENU_GetItemCount` (`0x8853b95c`) re-reads NV 0x2a8 and returns the *configured* count, not the number of items actually matched. With hidden slots, the item builder in `mmi_mainmenu_data.c` asks for items that don't exist and asserts at startup: the phone shows the HMD logo and restarts. `tools/mmi_menu.py` therefore replaces that function's body with `return s_mainmenu_item_count[style]` (5 Thumb instructions, MMI block 358), and only when a slot is hidden. It checks the original bytes first.
+- **The table exists twice** (the same static array compiled into two files), and the two copies are byte-identical. The copy at `0x1aa3bc` is used by `InitMenuIdArray` (which ids are shown, in which order). The copy at `0x63ff58` is used by `mmi_mainmenu_data.c` to look up each shown item's text, icon and handler by `menu_id`. A patch must change both: MMI blocks 330, 366 and 367.
+- **Editing without touching NV:** keep the 23 configured `menu_id`s and rewrite the table rows instead. Put app X's text, icons and handler into the row with slot k's `menu_id`; to hide a slot, give its row an unused `menu_id`. This is a pure data patch of both 2,400-byte tables in the MMI image (4 pages).
+- **Themes made before this fix:** `tools/migrate_menu_icons.py themes/NAME` copies their legacy-slot icons onto the real ones. This has been done for `demo`, `s40-series40` and `s40-wall-e-into-the-starry-night`. The S40 importer now targets the real icons.
+- **Theme Studio's earlier menu-icon slots (`IMAGE_MAINMENU_ICON_MESSAGE` etc., 48×48) are a legacy Spreadtrum set the phone doesn't use.** The real icons are the 76×76 and 160×160 sets above.
+
+## Runtime NV / FTL ("VSM", 2026-11-26)
+
+The FTL area (NAND `0xfa0000`–`0x19a0000`, blocks 125–204) is managed by Spreadtrum's **VSM** (`vsm.c`, `vsm_area.c`, `vbm` in the kernel).
+- **Sectors:** 1 KiB, two per page. An NV item is a record `{u32 check, u16 id, u16 len, u32 version, data}` padded with 0xff.
+- **Sector spare (32 bytes):** `ff | c0 c1 | e0 | BCH(data) | e1 e2 e3 | ff×4`.
+  - `ext = e0 | e1<<8 | e2<<16 | e3<<24 = SN(7) | slot(11)<<7 | vBlk(13)<<18 | 1<<31`. The decoder is `0x814736e0` and the encoder `0x8147387a`.
+  - `c0 c1` is a 16-bit check of the ext, linear over GF(2), learned from the dump (`research/vsm_linear.py`; cross-validated 2,234 of 2,234).
+  - The BCH parity covers the data only; there's no per-tag constant (checked on all 4,469 FTL sectors).
+- **Blocks:**
+  - Page 0 is the block *head*.
+  - A block's virtual block and SN are those of its first data sector (`0x81469e46` reads pages 0–2).
+  - Each virtual block has a full base block (SN 0) plus log blocks with higher SNs. The partly written block with the highest SN is the active one.
+  - New writes start on the next blank page of the active block. The newest copy of a sector is the one in the highest-SN block, then on the highest page.
+- **Examples:**
+  - Runtime NV (0x2a8) = vBlk 37: base block 200, active log block 164.
+  - MMI user NV (0xca0) = vBlk 30: base block 182 (full), active log block 168.
+- **Writing:** we append exactly like VSM does, one page per item with no erase, using the loader's append mode (`0xf5000000|page`), which refuses non-blank pages.
+
+## Open questions
+
+- Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
+- Test a built MMIRes on a spare phone (needs the write-capable loader).
+- Animations: `SMOV`+`ARGB` (BE frame offsets, ABMP frames) are decoded to APNG. The one `VM` animation (multi-frame RLE BMP) and the data items / colour table (types 5/6) aren't decoded yet.
+- Map the `cscs` names and module numbers to apps.
+- Find where ringtones and sounds are stored. Resource type 2 is empty in every module.
+- Confirm on a spare phone that a modified MMIRes boots. Static analysis says nothing checks it.
+- How is `TF_Load` (the microSD .pac installer) triggered?
+- Identify the `other/` regions (NV, file system).
+
+## References
+
+- spd_dump: https://github.com/ilyakurdyukov/spreadtrum_flash (issues [#43](https://github.com/ilyakurdyukov/spreadtrum_flash/issues/43) and [#44](https://github.com/ilyakurdyukov/spreadtrum_flash/issues/44), [PR #46](https://github.com/ilyakurdyukov/spreadtrum_flash/pull/46))
+- Nokia-225-RE (TA-1282): https://github.com/FiremanMario9/Nokia-225-RE/issues/1
+- GSM-Forum, no PAC available for the 235 4G: https://forum.gsmhosting.com/vbb/f826/nokia-3210-4g-nokia-235-4g-nokia-214-4g-flashing-3368277/

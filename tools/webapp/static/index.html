@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theme Studio · Nokia 235 4G</title>
+<link rel="icon" href="/static/vendor/fatcow/32/skins.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="device">
+  <!-- S60 status pane -->
+  <header class="status-pane">
+    <div class="sp-signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <img class="sp-appicon" src="/static/vendor/fatcow/32/skins.png" width="32" height="32" alt="">
+    <div class="sp-title">
+      <h1>Theme Studio</h1>
+      <p>Nokia 235 4G · MMIRes</p>
+    </div>
+    <div class="sp-theme">
+      <label for="theme-select"><img src="/static/vendor/fatcow/16/palette.png" width="16" height="16" alt="">Theme</label>
+      <select id="theme-select"></select>
+    </div>
+    <div class="sp-right">
+      <span id="sp-clock" class="sp-clock">00:00</span>
+      <span id="theme-summary" class="sp-summary"></span>
+    </div>
+    <div class="sp-battery" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  </header>
+
+  <!-- S60 navigation pane (tabs) -->
+  <nav class="nav-pane" aria-label="Sections">
+    <button class="tab" data-view="menu"><img src="/static/vendor/fatcow/16/application_view_icons.png" alt="">Menu icons</button>
+    <button class="tab" data-view="status"><img src="/static/vendor/fatcow/16/monitor_wallpaper.png" alt="">Status &amp; idle</button>
+    <button class="tab" data-view="font"><img src="/static/vendor/fatcow/16/font.png" alt="">Font</button>
+    <button class="tab" data-view="colors"><img src="/static/vendor/fatcow/16/color_wheel.png" alt="">Colours</button>
+    <button class="tab" data-view="sounds"><img src="/static/vendor/fatcow/16/sound.png" alt="">Sounds</button>
+    <button class="tab" data-view="build"><img src="/static/vendor/fatcow/16/compile.png" alt="">Build</button>
+    <button class="tab" data-view="s40"><img src="/static/vendor/fatcow/16/skins.png" alt="">S40 themes</button>
+  </nav>
+
+  <div class="layout">
+    <aside class="side" aria-label="Modules">
+      <div class="panel-head"><img src="/static/vendor/fatcow/16/folder.png" alt="">All modules <span class="count" id="module-count"></span></div>
+      <div class="search"><img src="/static/vendor/fatcow/16/find.png" alt=""><input id="module-filter" type="search" placeholder="Filter by text…" aria-label="Filter modules"></div>
+      <div id="module-list" class="list"></div>
+    </aside>
+
+    <main id="content" class="content" tabindex="-1"></main>
+
+    <aside class="sim" aria-label="Simulated screen">
+      <div class="panel-head"><img src="/static/vendor/fatcow/16/phone.png" alt="">Simulated screen
+        <label class="lang"><img src="/static/vendor/fatcow/16/world.png" alt=""><select id="sim-lang" aria-label="Language"></select></label>
+      </div>
+      <div class="phone">
+        <div class="earpiece"></div>
+        <canvas id="screen" width="240" height="320" aria-label="Simulated 240 by 320 phone screen"></canvas>
+        <div class="keys">
+          <button class="soft" data-key="soft-left" aria-label="Left soft key"></button>
+          <div class="dpad">
+            <button data-key="up" aria-label="Up">▲</button>
+            <button data-key="left" aria-label="Left">◀</button>
+            <button data-key="ok" class="ok" aria-label="OK"></button>
+            <button data-key="right" aria-label="Right">▶</button>
+            <button data-key="down" aria-label="Down">▼</button>
+          </div>
+          <button class="soft" data-key="soft-right" aria-label="Right soft key"></button>
+        </div>
+      </div>
+      <div class="sim-tabs" role="tablist">
+        <button data-screen="boot"><img src="/static/vendor/fatcow/16/lightning.png" alt="">Boot</button>
+        <button data-screen="idle" class="active"><img src="/static/vendor/fatcow/16/house.png" alt="">Idle</button>
+        <button data-screen="menu"><img src="/static/vendor/fatcow/16/application_view_icons.png" alt="">Menu</button>
+        <button data-screen="list"><img src="/static/vendor/fatcow/16/application_view_list.png" alt="">List</button>
+        <button data-screen="text"><img src="/static/vendor/fatcow/16/comment.png" alt="">Text</button>
+      </div>
+      <p class="hint">Approximation of the Series 30+ UI built from the real resources and font. Arrow keys move the selection.</p>
+    </aside>
+  </div>
+
+  <!-- S60 control pane (softkeys) -->
+  <footer class="cba">
+    <button id="sk-left" class="sk">Options</button>
+    <span class="cba-mid" aria-hidden="true"><img src="/static/vendor/fatcow/16/phone_vintage.png" alt=""></span>
+    <button id="sk-right" class="sk">Back</button>
+  </footer>
+  <div id="options-menu" class="options" role="menu" hidden></div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<input type="file" id="file-input" hidden>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+# --- Your phone's data and HMD's firmware: never commit ---
+dump/
+backup/
+extracted/
+themes/
+nth/
+*.bin
+*.pac
+*.img
+*.oob
+*.sfon
+*.pkl
+flashtest/nv/
+flashtest/survey/
+flashtest/test/
+flashtest/efuse.txt
+flashtest/*.bin
+research/sim/
+research/*.bin
+research/*.elf
+research/*.s
+research/*.json
+research/*.txt
+loaders/*.bin
+
+# --- third-party checkouts (clone them yourself, see README) ---
+spreadtrum_flash/
+spreadtrum_flash_ilya/
+spreadtrum_flash_pr46/
+
+# --- build output and caches ---
+loader/t117_fdl/obj*/
+__pycache__/
+*.pyc
+*.o
+*.d
+*.elf

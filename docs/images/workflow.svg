@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10z" fill="#475569"/>
+    </marker>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e8eef8"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="330" rx="14" fill="#f8fafc"/>
+  <text x="480" y="34" text-anchor="middle" font-size="19" font-weight="600" fill="#0f172a">From your phone to a custom theme and menu</text>
+
+  <g font-size="14" fill="#0f172a">
+    <rect x="24" y="70" width="170" height="92" rx="10" fill="url(#g)" stroke="#94a3b8"/>
+    <text x="109" y="100" text-anchor="middle" font-weight="600">1. Dump</text>
+    <text x="109" y="122" text-anchor="middle" font-size="12" fill="#334155">download mode + spd_dump</text>
+    <text x="109" y="140" text-anchor="middle" font-size="12" fill="#334155">raw NAND with spare</text>
+
+    <rect x="232" y="70" width="170" height="92" rx="10" fill="url(#g)" stroke="#94a3b8"/>
+    <text x="317" y="100" text-anchor="middle" font-weight="600">2. Extract</text>
+    <text x="317" y="122" text-anchor="middle" font-size="12" fill="#334155">images, fonts, sounds,</text>
+    <text x="317" y="140" text-anchor="middle" font-size="12" fill="#334155">texts, colours, menu</text>
+
+    <rect x="440" y="70" width="170" height="92" rx="10" fill="#dbeafe" stroke="#3b82f6"/>
+    <text x="525" y="100" text-anchor="middle" font-weight="600">3. Theme Studio</text>
+    <text x="525" y="122" text-anchor="middle" font-size="12" fill="#1e3a8a">edit + simulated screen</text>
+    <text x="525" y="140" text-anchor="middle" font-size="12" fill="#1e3a8a">import S40 .nth themes</text>
+
+    <rect x="648" y="70" width="140" height="92" rx="10" fill="url(#g)" stroke="#94a3b8"/>
+    <text x="718" y="100" text-anchor="middle" font-weight="600">4. Build</text>
+    <text x="718" y="122" text-anchor="middle" font-size="12" fill="#334155">NAND pages with</text>
+    <text x="718" y="140" text-anchor="middle" font-size="12" fill="#334155">BCH-12 spare</text>
+
+    <rect x="826" y="70" width="110" height="92" rx="10" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="881" y="100" text-anchor="middle" font-weight="600">5. Flash</text>
+    <text x="881" y="122" text-anchor="middle" font-size="12" fill="#14532d">write + verify</text>
+    <text x="881" y="140" text-anchor="middle" font-size="12" fill="#14532d">read-back</text>
+  </g>
+  <g stroke="#475569" stroke-width="2" marker-end="url(#a)">
+    <line x1="196" y1="116" x2="228" y2="116"/>
+    <line x1="404" y1="116" x2="436" y2="116"/>
+    <line x1="612" y1="116" x2="644" y2="116"/>
+    <line x1="790" y1="116" x2="822" y2="116"/>
+  </g>
+
+  <g font-size="13">
+    <rect x="232" y="200" width="330" height="104" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="250" y="226" font-weight="600" fill="#0f172a">Resources (MMIRes, not signed)</text>
+    <text x="250" y="250" fill="#334155">wallpaper · icons · font · texts · colours</text>
+    <text x="250" y="270" fill="#334155">sounds · boot logo</text>
+    <text x="250" y="292" fill="#64748b" font-size="12">whole partition rewritten, undo = restore</text>
+
+    <rect x="590" y="200" width="346" height="104" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="608" y="226" font-weight="600" fill="#0f172a">Settings (runtime NV, inside the FTL)</text>
+    <text x="608" y="250" fill="#334155">main menu: hide · reorder · add apps</text>
+    <text x="608" y="270" fill="#334155">one appended page per item, nothing erased</text>
+    <text x="608" y="292" fill="#64748b" font-size="12">undo = append the stock values</text>
+  </g>
+  <g stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4" fill="none">
+    <path d="M718 164 V184 H397 V198"/>
+    <path d="M718 184 H763 V198"/>
+  </g>
+</svg>

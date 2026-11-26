@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect width="960" height="300" rx="14" fill="#f8fafc"/>
+  <text x="480" y="34" text-anchor="middle" font-size="19" font-weight="600" fill="#0f172a">What can be changed on the Nokia 235 4G (secure boot is on)</text>
+
+  <g font-size="14" text-anchor="middle">
+    <rect x="24" y="70" width="130" height="70" rx="10" fill="#e2e8f0" stroke="#94a3b8"/>
+    <text x="89" y="100" font-weight="600" fill="#0f172a">Boot ROM</text>
+    <text x="89" y="121" font-size="12" fill="#334155">in the chip</text>
+
+    <rect x="184" y="70" width="120" height="70" rx="10" fill="#fee2e2" stroke="#ef4444"/>
+    <text x="244" y="100" font-weight="600" fill="#7f1d1d">boot0</text>
+    <text x="244" y="121" font-size="12" fill="#7f1d1d">RSA-signed</text>
+
+    <rect x="334" y="70" width="120" height="70" rx="10" fill="#fee2e2" stroke="#ef4444"/>
+    <text x="394" y="100" font-weight="600" fill="#7f1d1d">boot1</text>
+    <text x="394" y="121" font-size="12" fill="#7f1d1d">RSA-signed</text>
+
+    <rect x="484" y="70" width="120" height="70" rx="10" fill="#fee2e2" stroke="#ef4444"/>
+    <text x="544" y="100" font-weight="600" fill="#7f1d1d">kernel</text>
+    <text x="544" y="121" font-size="12" fill="#7f1d1d">RSA-signed</text>
+
+    <rect x="634" y="70" width="140" height="70" rx="10" fill="#fee2e2" stroke="#ef4444"/>
+    <text x="704" y="100" font-weight="600" fill="#7f1d1d">MMI app</text>
+    <text x="704" y="121" font-size="12" fill="#7f1d1d">RSA-signed</text>
+
+    <rect x="804" y="70" width="132" height="70" rx="10" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="870" y="100" font-weight="600" fill="#14532d">MMIRes</text>
+    <text x="870" y="121" font-size="12" fill="#14532d">not signed</text>
+  </g>
+  <g stroke="#475569" stroke-width="2" marker-end="url(#a)">
+    <line x1="156" y1="105" x2="180" y2="105"/>
+    <line x1="306" y1="105" x2="330" y2="105"/>
+    <line x1="456" y1="105" x2="480" y2="105"/>
+    <line x1="606" y1="105" x2="630" y2="105"/>
+    <line x1="776" y1="105" x2="800" y2="105"/>
+  </g>
+  <text x="480" y="160" text-anchor="middle" font-size="12" fill="#64748b">each stage verifies the next one; any change to signed code makes the phone boot-loop (and can be undone over USB)</text>
+
+  <g font-size="13">
+    <rect x="24" y="186" width="440" height="94" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="42" y="212" font-weight="600" fill="#0f172a">Always reachable</text>
+    <text x="42" y="236" fill="#334155">Download mode lives in the boot ROM: battery out and in,</text>
+    <text x="42" y="256" fill="#334155">hold *, plug in USB. A custom FDL1 then reads/writes raw NAND,</text>
+    <text x="42" y="276" fill="#334155">so every write in this project can be restored from a backup.</text>
+
+    <rect x="496" y="186" width="440" height="94" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="514" y="212" font-weight="600" fill="#0f172a">Not signed, so editable</text>
+    <text x="514" y="236" fill="#334155">MMIRes: every image, font, text, colour, sound, boot logo</text>
+    <text x="514" y="256" fill="#334155">Runtime NV (FTL area): settings such as the main-menu</text>
+    <text x="514" y="276" fill="#334155">list (items 0xca0 + 0x2a8)</text>
+  </g>
+</svg>
