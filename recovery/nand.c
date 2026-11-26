@@ -10,7 +10,8 @@ static void nand_init(void) {
 	uint32_t a;
 	MEM4(0x20e00000) |= 0x200;		/* NANDC AHB clock */
 	MEM4(0x20e00004) &= ~0x70;		/* release reset */
-	MEM4(0x20e00000) &= ~0xd00;
+	/* (the boot ROM also clears AHB enables 0xd00 here; not done: bit 11 is the LCD controller,
+	   gating it while the menu uses the display stalls the bus) */
 	MEM4(0x402e0000) |= 0x100000;
 	MEM4(0x402e00b0) |= 0x1000;
 	MEM4(0x402a0024) |= 0x1000;		/* NAND pad group */

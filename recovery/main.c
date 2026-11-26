@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.2.3"
+#define VERSION "0.2.4"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -287,7 +287,7 @@ static void backup(const menu_t *mm, int sel) {
 		crc = crc32(crc, BACKUP_BUF, BLOCK_RAW);
 		if (sd_write(f, BACKUP_BUF, BLOCK_RAW)) { err = 3; break; }
 		if (keypad_poll(0) == KEY_RSOFT) { err = 4; break; }
-		if ((blk & 7) == 7 || blk == NAND_BLOCKS - 1) {
+		if (!blk || (blk & 3) == 3 || blk == NAND_BLOCKS - 1) {
 			uint32_t el = (timer_ms() - t0) / 1000, left = el * (NAND_BLOCKS - blk - 1) / (blk + 1);
 			progress = (blk + 1) * 1000 / NAND_BLOCKS;
 			p = str(b, "block "); p = dec(p, blk + 1); p = str(p, "/1024, "); p = dec(p, left / 60);

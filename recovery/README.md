@@ -30,3 +30,15 @@ The hardware code (display over SPI1 and the LCD controller, pin table, keypad, 
 8x16 font, as well as the SD card and FAT code in `fp/`, come from [fpdoom](https://github.com/ilyakurdyukov/fpdoom) by Ilya Kurdyukov, which is public domain
 (Unlicense). The panel settings are the ones that work on this phone: config 0x8888b6 (ST7789P3),
 `--spi_mode 1`, backlight `rgbw=0x14`.
+
+## Testing the FAT code on a PC
+
+`recovery/test/fat_sim.c` runs the same FAT code (`fp/`) against a disk image:
+
+```sh
+cc -O1 -iquote recovery/fp -DFAT_WRITE=1 -o fat_sim recovery/test/fat_sim.c recovery/fp/microfat.c recovery/fp/fatfile.c
+truncate -s 1G sd.img && printf 'label: dos\nstart=8192, type=c\n' | sfdisk -q sd.img
+mkfs.fat -F 32 --offset 8192 sd.img 520192 && ./fat_sim sd.img 135
+```
+
+Known limitation: the FAT32 "free clusters" hint (FSInfo) isn't updated. Linux recounts it; Windows may show the wrong free space until `chkdsk`.
