@@ -981,7 +981,7 @@ could see. What stands is narrower: bits `0x40` / `0x80` are not audio. Also exp
 (`+0x10 = 0x100, +0x14 = 0x8`) - the values the Audio gate probe read on hardware.
 
 `codecpath.py` follows one concrete path: branches are taken only when their inputs are known, and the
-walk stops (saying so) when they aren't. Read-change-writes are simulated from the **cold state measured
+walk stops (saying so) when they aren't. Read-change-writes are simulated from register state **measured
 on hardware**. For `__sprd_codec2720_ap_en(1)` it resolves every branch:
 
 ```
@@ -994,21 +994,26 @@ on hardware**. For `__sprd_codec2720_ap_en(1)` it resolves every branch:
 0x40608700 |= 0x2000
 ```
 
-| Register | Result | (cold) |
-|---|---|---|
-| `0x40608700` | `0x3c00` | `0` |
-| `0x40608718` | `0x5300` | `0` |
-| `0x40608720` | `0x3000` | `0` |
-| `0x4060873c` | `0x0040` | `0` |
-| `0x4060877c` | `0x000d` | `0` |
-| `0x40608838` | `0x0013` | `0` |
+| Register | Result | Powered default | Assuming 0 (first run) |
+|---|---|---|---|
+| `0x40608700` | `0x3c00` | `0x2004` | `0x3c00` |
+| `0x40608718` | `0x5300` | `0x0400` | `0x5300` |
+| `0x40608720` | **`0x7240`** | `0x5240` | `0x3000` |
+| `0x4060873c` | **`0x0044`** | `0x0025` | `0x0040` |
+| `0x4060877c` | **`0x020d`** | `0x0204` | `0x000d` |
+| `0x40608838` | `0x0013` | `0x0000` | `0x0013` |
+
+The results are simulated from the **powered-on defaults measured on hardware** (Codec power probe),
+which `PWR_S` reaches by setting the power bit before `analog_power()` runs. The first run assumed the
+banks start at 0; three results changed once the real defaults were known. `0x4060873c` shows why it
+mattered: the "pulses" on bits `0x20` and `0x1` (set, then clear) switch *off* bits that are on by
+default.
 
 - **Path condition:** one branch depends on the global `0x8177b868`. It is written only by the headset
   module (`0x80adf2a4`, string `"headset: retry time is %d adc_mic_average=..."`), which stores its `on`
   there: it means "headset path active". It is 0 with nothing in the jack - the speaker case - which is
   the variant the walker took (its RW initial value is also 0).
-- **Caveat:** the results assume the codec banks really hold 0 before power-up. The cold dump read 0
-  with the codec power bit off; the Codec power probe settles whether that is the true reset value.
+- ~~**Caveat:** assumes the banks start at 0.~~ Settled on hardware: they don't; see above.
 
 **Complete power-up so far:** `PWR_S` steps 0-2 (`0x40608c08 |= 0x10`; reset pulses; AON gate +
 `0x40000014 |= 0x8`; `fs_setting`) then this. Still missing for sound: the step-up into the playback
@@ -1084,7 +1089,17 @@ the samples go.
    ⏳ mocor recovery v0.5.2 adds **Advanced › Codec power probe**: `0x40608c08 |= 0x10` as a
    read-change-write (other bits written back as read), 5 ms, read both banks, clear the bit if the
    probe set it. Disassembly checked: the only analog-die writes in `main.c` are these two, both to
-   `0x40608c08` (`(before | 0x10) & 0xffff`, then `cur & 0xffef`). Awaiting a hardware run.
+   `0x40608c08` (`(before | 0x10) & 0xffff`, then `cur & 0xffef`).
+   ✅ **On hardware (2026-11-27): the banks are gated by the power bit.** `c08 4306 → 4316 → 4306`
+   (only bit `0x10` changed, restored exactly), `Non-zero: 21, timeouts: 0`. So the all-zero cold dump
+   meant "unpowered", not "reset to 0". Powered-on defaults (21 non-zero, matching the phone's count):
+
+   ```
+   700 2004 842a 1206 e871   710 4800 0400 0400 0000   720 5240 0000 0000 1244
+   730 0000 c815 0020 0025   740 0000 0000 0000 ffff   750 f800 00c0 2860 92a0
+   760 0000 0000 0000 0000   770 0000 0000 0000 0204
+   800-81c all 0000          820 0013 241a 0000 0000   830 0002 0000 0000 0000
+   ```
 4. Then a square wave out of the speaker. Read and log every register before writing any of them, and
    do not write a bit whose owner is unidentified: on this chip the same analog-die block holds the
    backlight, the regulators, an RF path and the watchdog's enable.

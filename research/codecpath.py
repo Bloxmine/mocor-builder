@@ -17,12 +17,21 @@ from codecseq import bl_sites, SETCLR, UPDATE, ADI_WRITE, DELAY, RW_BASE  # noqa
 
 ADI_READ = 0x80C82AE4
 SPAN = (0x80A30000, 0x80A38000)
-# Cold state measured on hardware by mocor recovery's Analog codec dump (2026-11-27). Read-change-writes
-# are simulated from it, so writes show their resulting value. Caveat: the codec banks read 0 with the
-# codec power bit off; whether that is their true reset value is what the Codec power probe settles.
-COLD = {**{0x40608700 + 4 * i: 0 for i in range(32)}, **{0x40608800 + 4 * i: 0 for i in range(16)},
-        0x40608C00: 0xA003, 0x40608C04: 0x2720, 0x40608C08: 0x4306, 0x40608C0C: 0,
+# Register state measured on hardware by mocor recovery (2026-11-27). The codec banks are gated by the
+# codec power bit (0x40608c08 bit 0x10): with it off they read all 0 (Analog codec dump); with it on they
+# read the values below (Codec power probe, 21 non-zero). PWR_S sets that bit before analog_power()
+# runs, so read-change-writes in the power-up are simulated from the powered values.
+_BANK700 = [0x2004, 0x842A, 0x1206, 0xE871, 0x4800, 0x0400, 0x0400, 0x0000,
+            0x5240, 0x0000, 0x0000, 0x1244, 0x0000, 0xC815, 0x0020, 0x0025,
+            0x0000, 0x0000, 0x0000, 0xFFFF, 0xF800, 0x00C0, 0x2860, 0x92A0,
+            0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0204]
+_BANK800 = [0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+            0x0013, 0x241A, 0x0000, 0x0000, 0x0002, 0x0000, 0x0000, 0x0000]
+COLD = {**{0x40608700 + 4 * i: v for i, v in enumerate(_BANK700)},
+        **{0x40608800 + 4 * i: v for i, v in enumerate(_BANK800)},
+        0x40608C00: 0xA003, 0x40608C04: 0x2720, 0x40608C08: 0x4316, 0x40608C0C: 0,
         0x40608C10: 0x88C7, 0x40608C14: 0}
+assert sum(1 for i in range(32) if _BANK700[i]) + sum(1 for v in _BANK800 if v) == 21	# as the phone counted
 IGNORE = {0x8109AAB4, 0x8109D52A, 0x8109D654, 0x81094092, 0x81094042, 0x81098506}  # assert, log, locks
 NUM = r"#(-?0x[0-9a-f]+|-?\d+)"
 COND = {"eq": lambda a, b: a == b, "ne": lambda a, b: a != b, "hs": lambda a, b: a >= b,
@@ -255,9 +264,9 @@ def main():
         for ind, t in out:
             print("  " + ind + t)
     if w.touched:
-        print("\nresulting state (simulated from the measured cold state):")
+        print("\nresulting state (simulated from the state measured on hardware, codec powered):")
         for reg in sorted(w.touched):
-            print("  %#010x  %#06x   (cold %#06x)" % (reg, w.sim.get(reg, -1), COLD.get(reg, -1)))
+            print("  %#010x  %#06x   (powered default %#06x)" % (reg, w.sim.get(reg, -1), COLD.get(reg, -1)))
 
 
 if __name__ == "__main__":
