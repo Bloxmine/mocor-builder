@@ -1268,6 +1268,9 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   M1.2 (552 bytes): the Help table layout with our own `f008` control (Help's ID `0x0008002e`), and on
   open `set_title("Hello, SDK")`, `set_string(text)`, `set_active_control` - UTF-16 strings in our code.
   Help's `0xf025` fill is deliberately not copied until its `0x80` argument is understood.
+- ✅ **M1.2 on hardware (2026-11-27): our own title and text are shown, and Back closes the window.**
+  So an app can open a stock-style window, put its own strings in it through the stock text control,
+  and close cleanly - **M1 is complete.**
 - **Shell pitfall found while checking addresses:** zsh gives `|` higher precedence than `*`, so
   `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
   `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.
