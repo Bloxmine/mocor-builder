@@ -2,6 +2,8 @@
 """Build an SDK app into an .APP package (sdk/include/sdk.h describes the format and the rules).
 
   python3 -I tools/build_app.py sdk/apps/hello OUT.APP
+  python3 -I tools/build_app.py --all DIR        every app in sdk/apps -> DIR/<NAME>.APP
+                                                 (DIR = the APPS folder on the memory card)
 
 The app is compiled with -fropi and linked twice, at two different base addresses; the two images must be
 byte-identical, which proves the code runs wherever the loader puts it. Writable data is refused. The
@@ -34,7 +36,17 @@ def link(objs, base, td):
 
 
 def main():
-    src, out = sys.argv[1], sys.argv[2]
+    if sys.argv[1] == "--all":
+        apps = os.path.join(ROOT, "sdk", "apps")
+        os.makedirs(sys.argv[2], exist_ok=True)
+        for name in sorted(os.listdir(apps)):
+            if os.path.isdir(os.path.join(apps, name)):
+                build(os.path.join(apps, name), os.path.join(sys.argv[2], name.upper()[:8] + ".APP"))
+        return
+    build(sys.argv[1], sys.argv[2])
+
+
+def build(src, out):
     cs = sorted(os.path.join(src, f) for f in os.listdir(src) if f.endswith(".c"))
     with tempfile.TemporaryDirectory() as td:
         objs = []

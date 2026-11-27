@@ -1322,6 +1322,35 @@ the heap, filled the window through the API table, and Back closed it.** This co
 executable; the kernel's cache routines make freshly loaded code runnable; `-fropi` apps run wherever
 they are loaded.
 
+### App SDK, M3 step 1: App manager v0 - a list of apps (2026-11-27, built, awaiting hardware)
+
+**Folder listing**, found from the 11 callers of the function used right after a UTF-16 `*` pattern, and
+named by the firmware itself (each wrapper passes its name from the SFS name table to the tracer):
+
+| Function | Address | Use |
+|---|---|---|
+| `SFS_FindFirstFile(pattern, &fd)` → handle (0 = none) | `0x8809e3e8` | |
+| `SFS_FindNextFile(h, &fd)` → 0 while more | `0x8809e6e8` | |
+| `SFS_FindClose(h)` | `0x8809e726` | follows find-first in 7 of 11 callers |
+| close (wrapper `SFS_CloseFileInternal`) | `0x8809e1c4` | |
+
+Find data: `0x22c` bytes, UTF-16 name at `+0x1c`. The wrapper layer `0x8809d0fc`/`0x880d7200` traces each
+call; the real implementations are at `0x8806xxxx` / `0x88488xxx`.
+
+**Window add-data:** `0x88565866(win_id)` = id → handle (`0x88564586`) → record (`0x88566a12`, `+0xc` of
+the node) → **`record[+0x8]`**; called at the start of 78 handlers. Taken to be the pointer passed to
+`MMK_CreateWin`, but **validated at runtime** (DRAM range `0x80000000`-`0x83ffffff`, alignment, magic
+`APPM`, self pointer); a failed check shows "State lookup failed" instead of using it.
+
+**App manager v0** (`sdk/loader/loader.c`, 3530 bytes, block 413): title "Apps", lists `E:\APPS\*.APP`
+(up to 9), **OK** (`0xe001`/`0xfa16`, from Torch) runs the marked app, **Back** returns from an app to the
+list and closes the list, and every other key-range message (`0xe0xx`, `0xfaxx`) is shown as
+`last key 0x....` and left unhandled (red key / power keep working; window messages are never logged, so
+no repaint loop). Big buffers live in the heap state block: the worst stack frame is 176 bytes
+(`-fstack-usage`). Repaint after a change is `send_msg(win, 0xf025, 0)` (`0x88535864`), as Torch does.
+Second example app `sdk/apps/info`: shows the address it runs at (its own `app_main`, PC-relative).
+`tools/build_app.py --all DIR` builds every app into `DIR/<NAME>.APP`.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
