@@ -1351,6 +1351,13 @@ no repaint loop). Big buffers live in the heap state block: the worst stack fram
 Second example app `sdk/apps/info`: shows the address it runs at (its own `app_main`, PC-relative).
 `tools/build_app.py --all DIR` builds every app into `DIR/<NAME>.APP`.
 
+**On hardware (v0, 2026-11-27):** the list appeared, but no key opened HELLO and `last key` never changed -
+the arrows only scrolled the text. **A focused text control takes every key itself** (for scrolling);
+nothing reaches the window handler. Back still worked because **a labelled softkey sends its message to
+the window whatever has focus**. v0.1: the left/middle softkeys are labelled ("Select" `0x40000010`, "OK"
+`0x40000cd7`), both of Torch's pairs (`0xe001`/`0xfa16`, `0xe004`/`0xfa1b`) open the marked app, and the
+text control is no longer focused so other keys can reach the window and be logged.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
