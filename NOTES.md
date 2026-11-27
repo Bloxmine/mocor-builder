@@ -1201,7 +1201,7 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   `MMI_RESULT_TRUE` = 1, not handled = 0. It also sends itself `0xf025` via `0x88535864` (send message).
 - **Texts** (module 0 strings): `0x40000813` "HELLO", `0x40000001` "", `0x40000012` "Back",
   `0x40000010` "Select", `0x40000019` "Options", `0x40000cd7` "OK"; Air Strike's row text `0x400011ba`.
-- **The app** (`sdk/m1/hello.c`, 68 bytes, linked at `0x88c00000` = NAND block 413, blank in the dump):
+- **The app** (`sdk/m1/hello.c`, 68 bytes, linked at `0x88c00000` = NAND block 413, factory-blank - see below):
   `hello_open()` tail-calls `MMK_CreateWin(table, 0)`; the table is `f001 hello_msg | f002 0x00150022 |
   f021 HELLO | f020 "" "" Back | f030`; `hello_msg` returns 0 for everything. Read-only, no data.
 - **The patch** (`tools/build_sdk_m1.py`): Air Strike (`menu_id 0x1c`, handler `0x880f6db9`) appears in
@@ -1214,6 +1214,16 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
 - **Scripts:** `flashtest/stepA1_read_mmi.sh` (read 330/366/367/413, then `--check`),
   `stepA2_sdk_hello.sh` (build, then write 413 → 330 → 367 with read-back verify; stopping half-way is
   harmless), `stepA0_undo_sdk.sh` (blocks back as they were, 413 erased).
+- **Unused partition space is factory-blank, not erased** (found by `stepA1_read_mmi.sh`, 2026-11-27).
+  The build's guard refused block 413: every page holds `0xff` data **with its BCH spare**
+  (`ff d440ff 76dba87b…`, exactly `nand_ecc.spare_for_page()` of an empty page). The 11-25 dump shows
+  the same for every unused block of the MMI partition (409-444): the factory flashed the whole 16 MiB
+  partition, padding included, with ECC. (The earlier "blank in the dump" looked only at the data.)
+  Since the factory chose to give empty pages valid ECC, the stock reader may not accept truly erased
+  ones, and paging in our code reads a 4 KiB unit (our page + an empty neighbour). So the app block's
+  empty pages now use the same factory format, and the undo writes the factory-blank block back.
+  Re-checked on the real reads: block 330 holds the boot-chain test version, 366/367 the originals;
+  each undo image equals the phone's block byte for byte, data and spare.
 - **Shell pitfall found while checking addresses:** zsh gives `|` higher precedence than `*`, so
   `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
   `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.

@@ -9,6 +9,7 @@ Outputs (flashtest/sdk/):
   new_330.bin new_367.bin         blocks 330 and 367 with Air Strike's menu handler pointing at it
                                   (block 366 is read and checked but holds no Air Strike row)
   src_330.bin src_367.bin         the exact blocks the patch was built from (stepA0 writes these back)
+  src_413.bin                     the factory-blank block (stepA0 writes it back)
 
 Safety:
   * A raw read can contain a bit-flip, and rebuilding a block from it would bake the flip into fresh ECC.
@@ -17,7 +18,11 @@ Safety:
     neither stops the build.
   * Every word changed must hold the expected old value (Air Strike's handler 0x880f6db9 in a row whose
     menu_id is 0x1c). Pages are rebuilt with nand_ecc; unchanged pages must regenerate the exact spare.
-  * Empty pages of the app block are left fully erased (data and spare 0xff).
+  * Unused space in the MMI partition is *factory-blank*: the factory flashed the whole 16 MiB partition,
+    so every empty page holds 0xff data **with its BCH spare** (blocks 409-444 in the dump; block 413 on
+    the phone, 2026-11-27). The stock flash reader may not accept truly erased pages, and paging in our
+    code reads a 4 KiB unit (our page + an empty neighbour), so the app block's empty pages use the same
+    factory format, and the undo writes the factory-blank block back exactly.
 
 usage: python3 -I tools/build_sdk_m1.py [--check]      (--check: verify inputs, write nothing)
 """
@@ -72,14 +77,15 @@ def build_app():
     return img, syms["hello_open"] | 1
 
 
+FF_PAGE = b"\xff" * PAGE
+FACTORY_BLANK = (FF_PAGE + nand_ecc.spare_for_page(FF_PAGE)) * PAGES	# an unused block as the factory wrote it
+
+
 def app_block(img):
+    """The app's pages, then factory-blank pages (0xff data with its spare) like the rest of the partition."""
     out = bytearray()
     for p in range(PAGES):
-        page = img[p * PAGE:(p + 1) * PAGE]
-        if not page:
-            out += b"\xff" * RAW				# untouched: stays erased
-            continue
-        page = page.ljust(PAGE, b"\xff")
+        page = img[p * PAGE:(p + 1) * PAGE].ljust(PAGE, b"\xff")
         out += page + nand_ecc.spare_for_page(page)
     return bytes(out)
 
@@ -103,9 +109,12 @@ def main():
     print("app: %d bytes at %#x, menu handler -> %#x" % (len(img), APP_ADDR, entry))
 
     cur413 = open(os.path.join(SDK, "cur_413.bin"), "rb").read()
-    if cur413 != b"\xff" * (PAGES * RAW):
-        raise SystemExit("block 413 on the phone is not erased - refusing to place the app there")
-    print("block 413: erased, OK")
+    if cur413 == FACTORY_BLANK:
+        print("block 413: factory-blank (0xff data with its ECC, as in the dump), OK")
+    elif cur413 == b"\xff" * (PAGES * RAW):
+        print("block 413: erased, OK")
+    else:
+        raise SystemExit("block 413 on the phone holds data - refusing to place the app there")
 
     blocks = {}
     for b in (330, 366, 367):
@@ -159,10 +168,11 @@ def main():
     if write != [330, 367]:
         raise SystemExit("expected exactly blocks 330 and 367 to change, got %s" % write)
     open(os.path.join(SDK, "new_413.bin"), "wb").write(app_block(img))
+    open(os.path.join(SDK, "src_413.bin"), "wb").write(FACTORY_BLANK)	# the undo: built, not read back
     for b in write:
         open(os.path.join(SDK, "new_%d.bin" % b), "wb").write(blocks[b])
         open(os.path.join(SDK, "src_%d.bin" % b), "wb").write(src[b])
-    print("wrote %s: new_413.bin, new_330.bin, new_367.bin, src_330.bin, src_367.bin" % SDK)
+    print("wrote %s: new_413.bin, new_330.bin, new_367.bin, src_413.bin, src_330.bin, src_367.bin" % SDK)
 
 
 if __name__ == "__main__":

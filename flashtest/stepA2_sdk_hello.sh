@@ -1,13 +1,14 @@
 #!/bin/bash
 # App SDK M1, step 2: put the hello app at 0x88c00000 (NAND block 413, blank) and point the main menu's
 # Air Strike entry at it (blocks 330 and 367: four handler words). Run ./stepA1_read_mmi.sh first.
+# (Block 413 is factory-blank, like every unused block of the partition: 0xff data with its ECC.)
 # Expected: choosing Air Strike opens a window titled HELLO with "Back" on the right softkey; the red key
 # returns to the home screen. If selecting it crashes instead, the appended code isn't paged in - undo
 # with ./stepA0_undo_sdk.sh. Nothing changes at boot, so the phone keeps booting either way.
 . "$(dirname "$0")/common.sh"
 for b in 330 366 367 413; do [ -f "$FT/sdk/cur_$b.bin" ] || { echo "run ./stepA1_read_mmi.sh first"; exit 1; }; done
 python3 -I "$ROOT/tools/build_sdk_m1.py" || exit 1
-for f in new_413 new_330 new_367 src_330 src_367; do
+for f in new_413 new_330 new_367 src_413 src_330 src_367; do
   [ "$(stat -c %s "$FT/sdk/$f.bin")" = 135168 ] || { echo "bad size: $f.bin"; exit 1; }
 done
 banner "App SDK M1: write the hello app (block 413) and the Air Strike menu entry (blocks 330, 367)"
