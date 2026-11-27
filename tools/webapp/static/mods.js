@@ -31,6 +31,10 @@ async function renderMods(c) {
       el("button", { class: "primary", onclick: async () => { updateTheme(await api(`/api/theme/${t.name}/appmgr/default`, { method: "POST" })); toast("Apps icon and name added to the theme"); render(); draw(); } }, IC("tick"), "Use the Apps icon and name"),
       el("button", { onclick: async () => { const f = await pick(); if (!f) return; await uploadImage(APPMGR.icon, f); await uploadImage(APPMGR.big, f); } }, IC("picture_edit"), "Upload an icon…"),
       custom ? el("button", { class: "danger", onclick: async () => { for (const k of [APPMGR.icon, APPMGR.big]) { const [m, i] = k.split(":"); updateTheme(await api(`/api/theme/${t.name}/image/${m}/${i}`, { method: "DELETE" })); } render(); draw(); } }, IC("arrow_undo"), "Stock icon") : null),
+    el("div", { class: "notice mods-next" }, IC("information", 32),
+      el("span", {}, "The icon and name are saved in the theme \u201c", t.name, "\u201d. They reach the phone with the theme, not with \u201cBuild MMI mods\u201d: ",
+        el("b", {}, "Build tab \u2192 Build theme"), ", then ", el("code", {}, "flashtest/step4_theme.sh " + t.name), "."),
+      el("button", { onclick: () => setView("build") }, IC("compile"), "Go to Build")),
     el("div", { class: "row mods-row" }, el("label", {}, "Name in the menu (all languages): "), labelIn,
       el("button", { onclick: async () => {
         for (let l = 0; l < S.meta.langs.length; l++) await saveText(APPMGR.text[0], APPMGR.text[1], l, labelIn.value);

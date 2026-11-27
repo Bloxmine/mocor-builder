@@ -340,3 +340,4 @@ table.strings.edit td input.edited { background: linear-gradient(#e3f0ff, #cfe5f
 .mods-tags { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 18px; }
 .mods-tag { display: flex; gap: 8px; align-items: center; } .mods-tag input[type=color] { width: 36px; height: 26px; padding: 0; border: 0; }
 .content a.button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: inherit; background: linear-gradient(#fff, #e9eef6); }
+.mods-next { display: flex; gap: 10px; align-items: center; margin-top: 10px; } .mods-next code { font-size: 12px; }
