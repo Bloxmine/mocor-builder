@@ -16,5 +16,9 @@ for b in 330 366 367 413; do
   [ "$(stat -c %s "$FT/sdk/cur_$b.bin" 2>/dev/null)" = 135168 ] || { echo "block $b was not read completely - run this again"; exit 1; }
 done
 echo
-python3 -I "$ROOT/tools/build_sdk_m1.py" --check
+if [ -f "$FT/sdk/src_330.bin" ]; then
+  echo "SDK already installed: build mods in Theme Studio (Mods tab) or with tools/build_mmi_mods.py, then ./stepA4_mods.sh"
+else
+  python3 -I "$ROOT/tools/build_sdk_m1.py" --check
+fi
 done_msg

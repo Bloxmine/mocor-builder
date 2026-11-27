@@ -5,6 +5,8 @@ SECTIONS {
 	. = 0x88c00000;
 	.text : {
 		KEEP(*(.entry))
+		. = 0x88c00100;		/* launchers (menu rows point at them) */
+		KEEP(*(.launch))
 		*(.text .text.*)
 		*(.rodata .rodata.*)
 	}

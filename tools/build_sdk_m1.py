@@ -57,8 +57,8 @@ def data_of(raw):
     return b"".join(raw[p * RAW:p * RAW + PAGE] for p in range(PAGES))
 
 
-def build_app():
-    cf = ["-std=c11", "--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os", "-ffreestanding",
+def build_app(extra=()):
+    cf = list(extra) + ["-std=c11", "--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os", "-ffreestanding",
           "-fno-builtin", "-nostdlib", "-fno-pic", "-mno-unaligned-access", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory() as td:
         o, elf, b = (os.path.join(td, x) for x in ("loader.o", "loader.elf", "loader.bin"))
@@ -112,7 +112,18 @@ def main():
     print("app: %d bytes at %#x, menu handler -> %#x" % (len(img), APP_ADDR, entry))
     if "--app-only" in sys.argv:
         # the menu already points at APP_ADDR (stepA2); only the app's own block changes. The entry must
-        # stay where the menu points, which build_app() asserts.
+        # stay where the menu points, which build_app() asserts. If mods were built (Theme Studio's Mods
+        # tab), keep their launchers: menu rows may point at them.
+        plan = os.path.join(SDK, "mods", "plan.json")
+        if os.path.exists(plan):
+            import json
+            apps = json.load(open(plan)).get("apps") or []
+            with tempfile.TemporaryDirectory() as td:
+                lf = os.path.join(td, "launchers.h")
+                rows = ",\n\t".join("u\"%s\"" % a for a in apps) or "{ 0 }"
+                open(lf, "w").write("#define LAUNCHERS 8\nstatic const u16 launch_names[LAUNCHERS][13] = {\n\t%s\n};\n" % rows)
+                img, entry = build_app(["-DLAUNCHERS_FILE=\"%s\"" % lf])
+            print("launchers from the mods plan: %s" % (", ".join(apps) or "none"))
         open(os.path.join(SDK, "new_413.bin"), "wb").write(app_block(img))
         print("wrote %s/new_413.bin (app only; the menu patch is unchanged)" % SDK)
         return

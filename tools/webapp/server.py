@@ -236,6 +236,80 @@ def sdk_build(name):
     return dict(ok=ok, log="\n".join(log), app=next(a for a in sdk_apps() if a["name"] == name))
 
 
+# ----- Mods tab: menu entries -> SDK apps (MMI patch), the App manager's icon / label, Calendar+ tags -----
+DEFAULT_TAGS = [["Work", "#468cff"], ["Personal", "#50c85a"], ["Family", "#ff9628"], ["Health", "#f04646"],
+                ["Travel", "#be64ff"], ["Study", "#28d2d2"]]
+APPMGR_ICONS = ((0, 1215, "1215_76x76.png"), (0, 1246, "1246_160x160.png"))	# Air Strike's row = the App manager
+APPMGR_LABEL = (0, 4537)
+
+
+def mods_state(name):
+    d = theme_dir(name)
+    mp = os.path.join(d, "mods.json")
+    mods = json.load(open(mp)) if os.path.exists(mp) else {}
+    mods.setdefault("redirects", {})
+    mods.setdefault("tags", DEFAULT_TAGS)
+    sdk = os.environ.get("SDK_M1_DIR") or os.path.join(ROOT, "flashtest", "sdk")	# as tools/build_sdk_m1.py
+    plan_p = os.path.join(sdk, "mods", "plan.json")
+    return dict(mods=mods, apps=[a["file"] for a in sdk_apps()],
+                plan=json.load(open(plan_p)) if os.path.exists(plan_p) else None,
+                installed=os.path.exists(os.path.join(sdk, "src_330.bin")))
+
+
+def mods_put(name, body):
+    mods = json.loads(body or b"{}")
+    red = {}
+    for k, v in (mods.get("redirects") or {}).items():
+        mid = int(k, 0)
+        if not 0 < mid < 0x100 or mid == 0x1c:
+            raise ValueError("bad menu entry %r" % k)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,8}\.[Aa][Pp][Pp]", v or ""):
+            raise ValueError("bad app %r" % v)
+        red[hex(mid)] = v.upper()
+    tags = []
+    for t in (mods.get("tags") or [])[:6]:
+        nm, col = str(t[0])[:11], str(t[1])
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", col) or not re.fullmatch(r"[^\s]{1,11}", nm):
+            raise ValueError("tag names: 1-11 characters, no spaces; colours #RRGGBB")
+        tags.append([nm, col.lower()])
+    json.dump(dict(redirects=red, tags=tags), open(os.path.join(theme_dir(name), "mods.json"), "w"), indent=1)
+    return mods_state(name)
+
+
+def tags_txt(name):
+    tags = mods_state(name)["mods"]["tags"]
+    return "".join("%s %s\r\n" % (n, c[1:].upper()) for n, c in tags)
+
+
+def mods_build(name):
+    mp = os.path.join(theme_dir(name), "mods.json")
+    if not os.path.exists(mp):
+        json.dump(dict(redirects={}, tags=DEFAULT_TAGS), open(mp, "w"))
+    r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "build_mmi_mods.py"), mp],
+                       capture_output=True, text=True)
+    return dict(ok=r.returncode == 0, log=(r.stdout + r.stderr).strip(), **mods_state(name))
+
+
+def appmgr_default(name):
+    """the default Apps icon (sdk/menu/make_theme.py) and the name "Apps" into this theme"""
+    src = os.path.join(THEMES, "sdk-apps", "module_00", "images")
+    if not all(os.path.exists(os.path.join(src, f)) for _, _, f in APPMGR_ICONS):
+        subprocess.run([sys.executable, "-I", os.path.join(ROOT, "sdk", "menu", "make_theme.py")], check=True,
+                       capture_output=True)
+    dst = os.path.join(theme_dir(name), "module_00", "images")
+    os.makedirs(dst, exist_ok=True)
+    for mi, idx, f in APPMGR_ICONS:
+        for old in os.listdir(dst):
+            if old.startswith("%04d_" % idx):
+                os.remove(os.path.join(dst, old))
+        shutil.copy(os.path.join(src, f), os.path.join(dst, f))
+    tp = os.path.join(theme_dir(name), "texts.json")
+    texts = json.load(open(tp)) if os.path.exists(tp) else {}
+    texts["%d:%d" % APPMGR_LABEL] = {str(l): "Apps" for l in range(len(DATA.langs))}
+    json.dump(texts, open(tp, "w"), ensure_ascii=False, indent=1)
+    return theme_state(name)
+
+
 def run_build(name, preview):
     d = theme_dir(name)
     bd = os.path.join(d, "build")
@@ -407,6 +481,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "max-age=3600")
                 self.end_headers()
                 return self.wfile.write(png)
+            m = re.match(r"^/api/theme/([^/]+)/mods$", p)
+            if m:
+                return self.send_json(mods_state(m.group(1)))
+            m = re.match(r"^/api/theme/([^/]+)/mods/TAGS\.TXT$", p)
+            if m:
+                b = tags_txt(m.group(1)).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", "attachment; filename=TAGS.TXT")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+                return
             if p == "/api/sdk/apps":
                 return self.send_json(sdk_apps())
             if p.startswith("/sdk-build/"):
@@ -434,6 +521,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             p = urllib.parse.urlparse(self.path).path
+            m = re.match(r"^/api/theme/([^/]+)/mods/build$", p)
+            if m:
+                return self.send_json(mods_build(m.group(1)))
+            m = re.match(r"^/api/theme/([^/]+)/appmgr/default$", p)
+            if m:
+                return self.send_json(appmgr_default(m.group(1)))
             m = re.match(r"^/api/sdk/build/([a-z0-9_]{1,8})$", p)
             if m:
                 return self.send_json(sdk_build(m.group(1)))
@@ -534,6 +627,9 @@ class Handler(BaseHTTPRequestHandler):
                         os.remove(os.path.join(od, f))
                 imgfit.set_image(theme_dir(name), mi, idx, info["w"], info["h"], im, mode)  # keeps the original
                 return self.send_json(theme_state(name))
+            m = re.match(r"^/api/theme/([^/]+)/mods$", p.path)
+            if m:
+                return self.send_json(mods_put(m.group(1), self.body(1 << 16)))
             m = re.match(r"^/api/theme/([^/]+)/menu$", p.path)
             if m:
                 import nv_menu

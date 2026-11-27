@@ -1744,6 +1744,28 @@ User's wish: a calendar with tags, colours, list / week / day views (the stock o
   `E:\APPS\CALPROBE\DUMP.BIN` (53 x 0x348 bytes) so the layout can be decoded on the PC from events with
   known contents. The stock Calendar is menu id 0x20 (hidden on the user's phone; `stepN2_nv_menu.sh --add 0x20`).
 
+## Mods (2026-11-27): menu entries that open SDK apps, and the Mods tab
+
+- **App manager v0.8 launchers:** `loader.ld` pins a `.launch` section at `0x88c00100`: eight `b.w` jumps,
+  launcher k = `0x88c00100 + 4k` (Thumb). Launcher k opens the app named in `launchers.h` directly (no
+  list; the state is freed when its window closes); an unnamed launcher opens the App manager.
+  `menu_entry` stays at `0x88c00000`. The checked-in `launchers.h` names none; builds pass a generated one
+  with `-DLAUNCHERS_FILE`.
+- **`tools/build_mmi_mods.py MODS.json`:** `{"redirects": {"0x20": "CALPLUS.APP"}}` → the App manager with
+  those launchers (`new_413.bin`) and every main-menu row of those menu ids (both tables, both styles)
+  pointed at its launcher; Air Strike (0x1c) always → the App manager. Rows are rebuilt from the pre-SDK
+  blocks (`src_330/367.bin`, original 366), every changed word must hold the row's stock handler, and the
+  phone's blocks (a fresh `stepA1_read_mmi.sh`) must be the pre-SDK or last written version. Output
+  `flashtest/sdk/mods/` + `plan.json`; `flashtest/stepA4_mods.sh` writes and verifies the blocks and records
+  them as `applied_*.bin`. Calendar (0x20): 4 rows, stock handler `0x880f6ae3`, in blocks 330 and 367.
+  `build_sdk_m1.py --app-only` (stepA3) keeps the launchers of the last plan.
+- **Theme Studio, Mods tab** (`static/mods.js`, server `/api/theme/NAME/mods`, `/mods/build`,
+  `/mods/TAGS.TXT`, `/appmgr/default`): the App manager's menu icon (images 1215 / 1246) and name (text
+  4537) now live in the theme itself ("Use the Apps icon and name", or upload one picture for both sizes),
+  so the Menu tab's simulator shows the Apps entry and a theme build carries it - no overlay stacking
+  needed; menu entries → SDK apps (save, build); Calendar+ tag names and colours → `TAGS.TXT`.
+  Tested against the real reads with a throwaway theme and a scratch `SDK_M1_DIR`.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).

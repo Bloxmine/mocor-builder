@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.7 (milestone M3, API v4): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.8 (milestone M3, API v4): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -13,6 +13,9 @@
  *       clearing the client area), keys and its timer, and on close stops the timer, sends
  *       SDK_EV_CLOSE and frees the code.
  *   Back closes the app window; MOCOR's window stack shows the list again; Back on the list closes it.
+ * Launchers (v0.8): eight Thumb entry points at 0x88c00100 + 4 * k. A main-menu row pointed at launcher
+ * k (tools/build_mmi_mods.py, Theme Studio's Mods tab) opens the app named in launchers.h directly,
+ * without the list; an unnamed launcher opens the App manager.
  * Both windows get the same heap state block as add_data, fetched with 0x88565866 and validated (DRAM
  * range, alignment, magic, self pointer); the v1 API functions find it the same way, from the app
  * window's id, because this image has no writable globals. Big buffers live in that block.
@@ -1057,6 +1060,37 @@ static void net_event(struct state *st, u32 state)
 static const u32 text_window[13];	/* defined below */
 static const u32 canvas_window[9];
 
+/* load names[i] and open its window (the canvas for v1+, the text window for v0 apps and errors) */
+static void start_app(struct state *st, u32 i)
+{
+	u32 k;
+	st->sel = i;
+	st->text.n = 0;
+	st->fn = 0;
+	st->want_close = st->want_paint = st->in_paint = 0;
+	st->net = SDK_NET_OFF;
+	for (k = 0; k < SDK_MAX_SOCKS; k++) st->socks[k] = SOCK_FREE;
+	st->app_open = 1;
+	if (load_app(st, st->names[i]) == 0 && st->app_api >= 1)
+		MMK_CreateWin(canvas_window, st);
+	else
+		MMK_CreateWin(text_window, st);
+}
+
+static struct state *new_state(void)
+{
+	struct state *st = k_alloc(sizeof(struct state), 0x44444444u, "sdk appmgr", __LINE__);
+	u32 i;
+	if (st) {
+		u8 *p = (u8 *)st;
+		for (i = 0; i < sizeof(*st); i++) p[i] = 0;
+		st->magic = STATE_MAGIC;
+		st->self = st;
+		for (i = 0; i < SDK_MAX_SOCKS; i++) st->socks[i] = SOCK_FREE;
+	}
+	return st;
+}
+
 static u32 list_msg(u32 win_id, u32 msg_id, void *param)
 {
 	struct state *st = state_of(win_id);
@@ -1081,20 +1115,8 @@ static u32 list_msg(u32 win_id, u32 msg_id, void *param)
 		return 1;
 	}
 	if (st && !st->app_open && (msg_id == MSG_LEFT_SOFTKEY || msg_id == MSG_MID_SOFTKEY || msg_id == MSG_MID_KEY)) {
-		u32 i = list_get_cur(CTRL_LIST), k;	/* what the stock Settings list does on these */
-		if (i < st->n) {
-			st->sel = i;
-			st->text.n = 0;
-			st->fn = 0;
-			st->want_close = st->want_paint = st->in_paint = 0;
-			st->net = SDK_NET_OFF;
-			for (k = 0; k < SDK_MAX_SOCKS; k++) st->socks[k] = SOCK_FREE;
-			st->app_open = 1;
-			if (load_app(st, st->names[i]) == 0 && st->app_api >= 1)
-				MMK_CreateWin(canvas_window, st);
-			else
-				MMK_CreateWin(text_window, st);	/* a v0 app, or the load error */
-		}
+		u32 i = list_get_cur(CTRL_LIST);	/* what the stock Settings list does on these */
+		if (i < st->n) start_app(st, i);
 		return 1;
 	}
 	return 0;
@@ -1233,14 +1255,45 @@ static const u32 canvas_window[] = {
 __attribute__((section(".entry"), used))
 void menu_entry(void)
 {
-	struct state *st = k_alloc(sizeof(struct state), 0x44444444u, "sdk appmgr", __LINE__);
+	MMK_CreateWin(list_window, new_state());
+}
+
+/* ---- launchers: a menu row opens one app directly ---- */
+
+#ifdef LAUNCHERS_FILE			/* tools/build_mmi_mods.py passes its generated file */
+#include LAUNCHERS_FILE
+#else
+#include "launchers.h"
+#endif
+
+static void launch(u32 k)
+{
+	struct state *st;
 	u32 i;
-	if (st) {
-		u8 *p = (u8 *)st;
-		for (i = 0; i < sizeof(*st); i++) p[i] = 0;
-		st->magic = STATE_MAGIC;
-		st->self = st;
-		for (i = 0; i < SDK_MAX_SOCKS; i++) st->socks[i] = SOCK_FREE;
-	}
-	MMK_CreateWin(list_window, st);
+	if (k >= LAUNCHERS || !launch_names[k][0]) { menu_entry(); return; }
+	st = new_state();
+	if (!st) return;
+	for (i = 0; i < 12 && launch_names[k][i]; i++) st->names[0][i] = launch_names[k][i];
+	st->names[0][i] = 0;
+	st->n = 1;
+	st->list_closed = 1;		/* no list window: the app window frees the state when it goes */
+	start_app(st, 0);
+}
+
+__attribute__((used)) static void launch_0(void) { launch(0); }
+__attribute__((used)) static void launch_1(void) { launch(1); }
+__attribute__((used)) static void launch_2(void) { launch(2); }
+__attribute__((used)) static void launch_3(void) { launch(3); }
+__attribute__((used)) static void launch_4(void) { launch(4); }
+__attribute__((used)) static void launch_5(void) { launch(5); }
+__attribute__((used)) static void launch_6(void) { launch(6); }
+__attribute__((used)) static void launch_7(void) { launch(7); }
+
+/* fixed addresses (loader.ld puts .launch at 0x88c00100): one 4-byte branch per launcher */
+__attribute__((naked, used, section(".launch")))
+void launch_table(void)
+{
+	__asm__ volatile(
+		"b.w launch_0\n\tb.w launch_1\n\tb.w launch_2\n\tb.w launch_3\n\t"
+		"b.w launch_4\n\tb.w launch_5\n\tb.w launch_6\n\tb.w launch_7\n\t");
 }

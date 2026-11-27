@@ -326,3 +326,17 @@ table.strings.edit td input.edited { background: linear-gradient(#e3f0ff, #cfe5f
 .sdk-key.soft { font-size: 12px; }
 .sdk-log { max-height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; background: #f7f9fc; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
 .sdk-log .bad { color: #b3261e; }
+
+/* ---------- Mods tab: tools/webapp/static/mods.js ---------- */
+.mods { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.mods h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+.mods-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.mods-icons { display: flex; gap: 18px; align-items: flex-end; }
+.mods-icons figure { margin: 0; text-align: center; background: #000; border-radius: 8px; padding: 8px; }
+.mods-icons figcaption { color: #aab; font-size: 11px; margin-top: 4px; }
+.mods-icons img.i76 { width: 76px; height: 76px; } .mods-icons img.i160 { width: 120px; height: 120px; }
+.mods-table { border-collapse: collapse; width: 100%; } .mods-table td { padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.mods-table .mono, .mods-tag .mono { font-family: ui-monospace, monospace; color: var(--muted); font-size: 12px; }
+.mods-tags { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 18px; }
+.mods-tag { display: flex; gap: 8px; align-items: center; } .mods-tag input[type=color] { width: 36px; height: 26px; padding: 0; border: 0; }
+.content a.button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: inherit; background: linear-gradient(#fff, #e9eef6); }
