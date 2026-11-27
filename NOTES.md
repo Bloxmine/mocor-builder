@@ -1357,6 +1357,11 @@ nothing reaches the window handler. Back still worked because **a labelled softk
 the window whatever has focus**. v0.1: the left/middle softkeys are labelled ("Select" `0x40000010`, "OK"
 `0x40000cd7`), both of Torch's pairs (`0xe001`/`0xfa16`, `0xe004`/`0xfa1b`) open the marked app, and the
 text control is no longer focused so other keys can reach the window and be logged.
+**v0.1 on hardware:** the softkeys open the app, but the arrows still only scroll - MOCOR focuses a
+window's only control anyway. **v0.2** navigates with what demonstrably reaches the window: softkeys
+**Next | Open | Back** (`0x40000d48`, `0x40000cbc`, `0x40000012`), with `0xe001`/`0xfa16` taken as the left
+softkey (Next) and `0xe004`/`0xfa1b` as the middle softkey / centre key (Open); every key-range message
+is recorded as `last key`, so the screen confirms the mapping. Proper fix to come: the stock list control.
 
 ## Open questions
 
