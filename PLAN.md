@@ -41,7 +41,7 @@ the codec bring-up work done for Route A is parked (NOTES.md, "The whole state m
 
 | # | Milestone | Proves |
 |---|---|---|
-| M0 | Research: the handler's calling convention (read a stock handler); free space for loader code in the MMI image (a code cave, or the slack between the 11.5 MiB image and its 16 MiB partition if the kernel loads by header size); the stock file-open/read, memory-alloc and "open window" functions | that M1 can be built |
+| M0 | Research: the handler's calling convention; where loader code can live; the stock "open window", file and memory functions | ✅ mostly done 2026-11-27 (NOTES.md, "App SDK, M0"): handlers are `void(void)`; `MMK_CreateWin` = `0x885644e0` and the window-table format decoded; `MMK_CloseWin` likely `0x880e75ae`; open-window message likely `0xf021`. Open: other message IDs; code placement - appending after the image looks right (16 MiB demand-paged-looking window) but is unproven, and M1 doubles as the test. File/memory APIs deferred to M2. |
 | M1 | **Hello, world from the main menu**: a patched menu row runs code that shows a window with text and returns on the right soft key | our code runs *inside* the stock OS, cooperatively |
 | M2 | Loader: the menu row loads `APPS/HELLO.BIN` from the card and runs it with API table v0 | apps live outside the firmware |
 | M3 | API table v1 + SDK v0: header, build script, 2-3 example apps (a clock, a note pad, a small game) | others can write apps |

@@ -1124,6 +1124,72 @@ use MOCOR's own audio API. Codec bring-up is only needed for a bare-metal OS (Ro
    do not write a bit whose owner is unidentified: on this chip the same analog-die block holds the
    backlight, the regulators, an RF path and the watchdog's enable.
 
+## App SDK, M0: what the stock OS offers an app (2026-11-27, offline)
+
+Goal and milestones: PLAN.md, "Goal: an app SDK for the stock phone OS".
+
+**Address mapping.** MMI app address = `0x88000000` + offset in `11_mmi_app.bin` (DHTB header at
+`0x88000000`, code from `0x88000200`). Checked like the kernel's: 23.6% of strings have an absolute
+pointer at this base, ~2% at ±4 KiB.
+
+**Menu handlers are `void handler(void)`.** Each main-menu row `{menu_id, text_id, icon, icon2, handler,
+0}` points at a short wrapper (mostly `0x880f69e0`-`0x880f6e20`) that opens its app and returns; many first
+call a guard (`0x884d9dd6()`) and show a "not available" prompt instead. `0x880f6bb0`-`0x880f6bb6` are
+empty handlers (`bx lr`) no row uses. One handler (`0x880f6b1a`) is just `movs r1,#0; b.w MMK_CreateWin`.
+
+**`MMK_CreateWin(win_table, add_data)` = `0x885644e0`.** Called 661 times with `r0` = a static window
+table; it fills a 0x18-byte create block (current applet from `0x880e741e()`, the table, the data) and
+calls the real creator `0x880e7270`. `0x88564508` is the variant taking an applet handle first. The
+code around it references `mmk_window.c` and asserts `PNULL != create_ptr`, `PNULL != new_win_ptr`.
+
+**Window tables** are tag/value lists ending in `0xf030` (442 distinct tables decoded):
+
+| Tag | Values | Meaning (by usage) |
+|---|---|---|
+| `0xf001` | 1 | message handler (Thumb pointer) |
+| `0xf002` | 1 | window ID, `module << 16 \| n` |
+| `0xf021` | 1 | title (text ID) |
+| `0xf020` | 3 | softkeys: left, middle, right (text IDs) |
+| `0xf01f` | 0 | a flag |
+| `0xf009` | 2 | a control (type, control ID) |
+| `0xf003` | 2 | ? |
+| `0xf030` | 0 | **end** |
+
+Minimal window: `f001 handler | f002 id | f021 title | f020 lsk msk rsk | f030` (9 words).
+
+**Message handler.** 347 distinct window handlers. Candidates, by usage across all of them:
+
+| Function | Evidence | Confidence |
+|---|---|---|
+| `0x880e75ae` = `MMK_CloseWin(win_id)` | 195 handlers call it with exactly their own window ID; converts ID → handle (`0x88564586`) and calls `0x885645b0` | high (shape) |
+| `0x88a0af24` = `MMK_SetAtvCtrl(win_id, ctrl)` | 179 handlers call it with (own ID, value) | medium |
+| message `0xf021` = open window | the case that calls `0x88a0af24` is guarded by `0xf021` in 116 handlers; most common compared constant overall | medium-high |
+
+Other common message constants: `0x1020`, `0xf022`, `0x2000`, `0xf025`, `0xe004`, `0xf024`, `0xe002`.
+Their meanings are not settled - messages travel inside a struct inside the window manager, so a
+register scan can't follow them; a public header wasn't found. M1 is designed not to need them (below).
+
+**Where our code can live.**
+- Zero runs inside the image (9.3, 7.1, 4.9 KB) are **not** safe: each has words pointing at or into it,
+  and one sits after what looks like a bitmap table.
+- "Unreferenced functions" are **not** proven safe: function-start detection misses many starts, and
+  pointers in compressed RW data (if the MMI has any) would be invisible.
+- **Appending after the image** looks best. The kernel only *verifies* the app from flash (`0x80b3ea5c`:
+  opens partition 4, reads the header, size at `+0x30`, hashes in 64 KiB chunks); it doesn't copy it.
+  Two RW tables describe the mapping: a **16 MiB** virtual window at `0x88000000` (exactly the
+  partition's size) backed by a **1 MiB** pool at `0x81650000` (a zero-init region) - the shape of
+  **demand paging** from flash - and a region table naming `0x88000000`, 15 MiB, `wtlcp`. Not proven:
+  the pager itself hasn't been read. If it maps partition offsets 1:1, code appended at e.g.
+  `0x88c00000` (partition offset `0xc00000`, past the 11.5 MiB image) is paged in like any other code.
+
+**M1 design (needs no message IDs).** Append a window table and a handler that returns "not handled"
+for every message; point a hidden menu row's handler at a function that calls `MMK_CreateWin(table, 0)`.
+The framework draws the title and softkeys; the red key returns to idle. If it opens, our code runs in
+the stock OS **and** the appending question is answered. If paging doesn't cover the appended range,
+selecting the item crashes - only then, never at boot - and restoring the MMI block undoes it.
+
+Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
