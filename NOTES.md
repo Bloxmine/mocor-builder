@@ -1368,6 +1368,51 @@ into `u16 buf[200]` on the stack, overwriting `app_main`'s saved registers and r
 crash restarts the phone (MOCOR's exception handling). Fixed with `sdk/include/sdk_text.h`, a
 bounds-checked UTF-16 text builder (never writes past cap - 1, always NUL-terminated), now used by INFO;
 `sdk.h` documents the rule and asks for small stack frames (apps run on the UI task's stack).
+**After the fix, on hardware:** INFO runs ("It works").
+
+### App SDK, M3 step 2: the stock list control, and the menu icon (2026-11-27, built, awaiting hardware)
+
+**List control** (from the Settings lists and the list code around them; Thumb addresses without the bit):
+
+| Function | Address | Notes |
+|---|---|---|
+| set max items `(ctrl, max, is_dynamic)` | `0x880df5dc` | before appending |
+| set current item `(ctrl, index)` | `0x880da9d4` | |
+| get current item `(ctrl)` → index | `0x880dfa3e` | used on select |
+| append string item `(w, len, user_data, sk_l, [sk_m, sk_r, ctrl, style])` | `0x8831c3c4` | builds the item (content type 2 = string buffer) and calls append-item `0x8853ca74` |
+
+A window table declares a list with `f009 <type> <ctrl id>`. Item style 6 goes with list type 3 (plain text
+list); style `0x16` goes with type 1. The stock lists select on `0xe001` (left softkey), `0xe004` (middle
+softkey) and `0xfa1b` (centre key) and then read the current index.
+
+**App manager v0.3** (`sdk/loader/loader.c`, 2786 bytes): two windows sharing the heap state block.
+- List window: Torch's window id `0x00150022`, `f009 3 0x00110177`, one item per `E:\APPS\*.APP` (or "No
+  apps in E:\APPS"), focused so the arrows move the highlight natively. Softkeys of each item: left
+  `0x40110001`, middle `0x40000001`, right `0x4000118f`. Select opens the app window.
+- App window: Help's id `0x0008000a` with its text control `0x0008002e`; runs the app when it opens. Back
+  closes it, and MOCOR's window stack shows the list again; Back on the list frees the state.
+- Disassembly checked: argument order of the append call, both window tables, index range check before
+  `MMK_CreateWin`. Worst stack frame 176 bytes.
+
+**Menu icon and label.** The App manager sits in Air Strike's main-menu row (menu_id `0x1c`); that row's
+resources are in MMIRes, which is not signed, so a theme can replace them:
+
+| Resource | Id |
+|---|---|
+| grid icon, 76×76, transparent | module 0 image 1215 |
+| one-big-icon style, 160×160, black background | module 0 image 1246 |
+| label "Air Strike" (same text in all 12 languages) | module 0 string 4537 |
+
+`sdk/menu/make_theme.py` writes `themes/sdk-apps` with an "Apps" icon (three tiles and a plus sign, orange
+`#ff9f0a`, sized like the stock icons: content 16..60 of 76 and 20..140 of 160) and the label "Apps".
+`tools/build_mmires.py --theme` can now be repeated, with later folders winning, so the overlay goes on top
+of the theme already on the phone. Each theme's `build/` and `originals/` folders are skipped. A rebuild of
+wall-e alone with the new builder is byte-identical to its old build.
+
+The phone's last theme readback (`flashtest/rb_step4_theme.bin`) equals the `s40-wall-e-into-the-starry-night`
+build. `themes/sdk-apps/build` = wall-e + its font + sdk-apps: 56 blocks, 0 decode failures, string 4537
+reads "Apps". Write it with `flashtest/step4_theme.sh sdk-apps`; undo with
+`flashtest/step4_theme.sh s40-wall-e-into-the-starry-night`.
 
 ## Open questions
 

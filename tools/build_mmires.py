@@ -3,11 +3,14 @@
 
 usage:
   python3 -I tools/build_mmires.py dump/nand_raw.bin OUT_DIR
-          [--theme THEME_DIR] [--font FONT.ttf] [--sound MODULE:INDEX=FILE ...] [--no-preview]
+          [--theme THEME_DIR ...] [--font FONT.ttf] [--sound MODULE:INDEX=FILE ...] [--no-preview]
 
 THEME_DIR mirrors the extract layout: any file
   THEME_DIR/module_NN/images/IIII_<anything>.png
-replaces image IIII of module NN (resized to the original size if needed).
+replaces image IIII of module NN (resized to the original size if needed); its build/ and originals/
+folders are ignored. THEME_DIR/texts.json ({"module:id": {"lang": text}}), colors.json and logo/logo.png
+are applied too. --theme can be repeated: the folders are applied in order and later ones win, so an
+overlay such as themes/sdk-apps (the App manager's menu icon and label) can go on top of any theme.
 
 OUT_DIR receives:
   mmires.bin          the new partition content (sres container, padded with 0xFF to a 128 KiB block)
@@ -33,7 +36,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("nand_raw")
     ap.add_argument("out_dir")
-    ap.add_argument("--theme")
+    ap.add_argument("--theme", action="append", default=[],
+                    help="theme folder; repeat to stack themes (later ones win, e.g. a theme plus themes/sdk-apps)")
     ap.add_argument("--font")
     ap.add_argument("--sound", action="append", default=[])
     ap.add_argument("--no-preview", action="store_true")
@@ -46,9 +50,11 @@ def main():
     assert stock == part[:len(stock)], "container does not round-trip; refusing to continue"
     report = [f"stock container: {len(stock)} bytes"]
 
-    if a.theme:
+    texts = {}  # (module, string id, language) -> text; later themes win
+    for theme in a.theme:
         pat = re.compile(r"module_(\d+)[/\\]images[/\\](\d+)_[^/\\]*\.png$", re.I)
-        for root, _, files in os.walk(a.theme):
+        for root, dirs, files in os.walk(theme):
+            dirs[:] = sorted(d for d in dirs if d not in ("build", "originals"))
             for f in sorted(files):
                 p = os.path.join(root, f)
                 m = pat.search(p)
@@ -65,26 +71,21 @@ def main():
                 c.set_image(mi, idx, data, it["w"], it["h"], fmt)
                 report.append(f"image module {mi} #{idx} ({it['w']}x{it['h']}): {len(it['data'])} -> {len(data)} bytes  <- {p}")
 
-    if a.theme:
         import json
-        tj = os.path.join(a.theme, "texts.json")
+        tj = os.path.join(theme, "texts.json")
         if os.path.exists(tj):
-            per_mod = {}
             for key, langs in json.load(open(tj)).items():
                 mi, sid = (int(x) for x in key.split(":"))
                 for l, text in langs.items():
-                    per_mod.setdefault(mi, {})[(sid, int(l))] = text
-            for mi, edits in sorted(per_mod.items()):
-                c.set_texts(mi, edits)
-                report.append(f"texts module {mi}: {len(edits)} string(s) changed")
-        cj = os.path.join(a.theme, "colors.json")
+                    texts[(mi, sid, int(l))] = text
+        cj = os.path.join(theme, "colors.json")
         if os.path.exists(cj):
             for idx, hexcol in json.load(open(cj)).items():
                 v = int(hexcol.lstrip("#"), 16)
                 r, g, b = v >> 16 & 255, v >> 8 & 255, v & 255
                 c.set_color(int(idx), (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3))
-            report.append(f"colours: {len(json.load(open(cj)))} changed")
-        lp = os.path.join(a.theme, "logo", "logo.png")
+            report.append(f"colours: {len(json.load(open(cj)))} changed  <- {cj}")
+        lp = os.path.join(theme, "logo", "logo.png")
         if os.path.exists(lp):
             import sprd_bmp
             from PIL import Image
@@ -93,7 +94,13 @@ def main():
             flat.alpha_composite(im)
             bmp = sprd_bmp.from_image(flat)
             c.set_logo(bmp)
-            report.append(f"boot logo: {len(bmp)} bytes (RLE BMP, both copies)")
+            report.append(f"boot logo: {len(bmp)} bytes (RLE BMP, both copies)  <- {lp}")
+    per_mod = {}
+    for (mi, sid, l), text in texts.items():
+        per_mod.setdefault(mi, {})[(sid, l)] = text
+    for mi, edits in sorted(per_mod.items()):
+        c.set_texts(mi, edits)
+        report.append(f"texts module {mi}: {len(edits)} string(s) changed")
 
     if a.font:
         import ttf2sfon
