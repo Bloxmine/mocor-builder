@@ -1501,7 +1501,7 @@ square ("It works now, the bar moves and keys work"). **API v1 is verified on th
 paint / key / timer / close events, fill, text, redraw, timer and close. Still open: the raw values of long
 press and key repeat (`0xfc..` / `0xfd..` expected).
 
-### App SDK, M3 step 4: API v2 and the browser simulator (2026-11-27, built, awaiting hardware)
+### App SDK, M3 step 4: API v2 and the browser simulator (2026-11-27, verified on hardware)
 
 **Simulator (Theme Studio, Apps tab - PLAN.md M5 step 1).** `tools/build_app.py --wasm` compiles an app's
 own C files with `sdk/sim/host.c` for wasm32 (clang 23, wasm-ld): the host has the API table and a
@@ -1551,6 +1551,11 @@ canvas window has no `f021` title entry any more, so the app owns the whole clie
 draws its own header; `set_title` (`0x88a0ddc4`) finds no title control and returns 0. The simulator had
 put the title in the status bar, which hid the problem; it now draws v0 titles over the client area as
 the phone does, and none for v1/v2.
+
+**v0.5.1 on hardware (2026-11-27): "it all works"** - Catch shows its score bar, 4 / 6 move the paddle,
+5 starts, the best score survives closing and reopening (files written to `E:\APPS\CATCH\` and read
+back), DEMO shows its first line and the `*` / `0` / `#` codes behave as `sdk.h` now says. **API v2 is
+verified on the phone:** ticks, text width, blit (sprites with a transparent key), files.
 
 `sdk/apps/catch` (API v2): catch falling coins with a paddle; sprites made at start and drawn with `blit`
 (magenta = transparent), movement timed with `ticks`, centred text with `text_width`, best score in
