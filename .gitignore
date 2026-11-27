@@ -48,3 +48,6 @@ __pycache__/
 keys/
 *.pem
 *.key
+
+# SDK app builds (tools/build_app.py via Theme Studio)
+sdk/build/

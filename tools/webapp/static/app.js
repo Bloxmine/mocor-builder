@@ -196,6 +196,7 @@ async function render() {
   if (v === "sounds") return renderSounds(c);
   if (v === "build") return renderBuild(c);
   if (v === "s40") return renderS40(c);
+  if (v === "apps") return renderApps(c);
   if (v === "module") return renderModule(c, S.module);
 }
 // ---------- main menu: layout (MMI app patch) + icons ----------

@@ -305,3 +305,24 @@ table.strings.edit td input { width: 100%; border: 1px solid transparent; border
 table.strings.edit td input:hover, table.strings.edit td input:focus { border-color: #5f84b8; background: #fff; outline: none; }
 table.strings.edit td input.edited { background: linear-gradient(#e3f0ff, #cfe5ff); border-color: #1f62c8; font-weight: 700; }
 .menu-layout tr.off td { opacity: .45; }
+
+/* ---------- Apps (SDK) tab: tools/webapp/static/sdk.js ---------- */
+.sdk-layout { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.sdk-list { flex: 1 1 320px; display: flex; flex-direction: column; gap: 10px; min-width: 280px; }
+.sdk-card-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+.sdk-api { font-size: 12px; color: var(--muted); }
+.sdk-built { margin-left: auto; font-size: 12px; color: var(--muted); }
+.sdk-files { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.sdk-files button.link { background: none; border: 0; padding: 0; color: #2a70d8; cursor: pointer; text-decoration: underline; font: inherit; font-size: 12px; }
+.sdk-src { max-height: 420px; overflow: auto; font-size: 12px; white-space: pre; }
+.sdk-run { flex: 0 0 auto; width: 300px; }
+.sdk-phone { background: #1c2229; border-radius: 26px; padding: 18px 15px 16px; outline: none; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.sdk-phone:focus { box-shadow: 0 0 0 3px #5498f0, 0 2px 8px rgba(0,0,0,.35); }
+.sdk-screen { display: block; width: 240px; height: 320px; margin: 0 auto 12px; image-rendering: pixelated; background: #000; }
+.sdk-pad { display: flex; flex-direction: column; gap: 6px; }
+.sdk-pad .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sdk-key { background: linear-gradient(#3a434e, #262d35); color: #e8eef6; border: 1px solid #11161b; border-radius: 8px; padding: 7px 0; font-size: 14px; cursor: pointer; }
+.sdk-key:active { background: #5498f0; }
+.sdk-key.soft { font-size: 12px; }
+.sdk-log { max-height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, monospace; background: #f7f9fc; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
+.sdk-log .bad { color: #b3261e; }

@@ -4,6 +4,9 @@
   python3 -I tools/build_app.py sdk/apps/hello OUT.APP
   python3 -I tools/build_app.py --all DIR        every app in sdk/apps -> DIR/<NAME>.APP
                                                  (DIR = the APPS folder on the memory card)
+  python3 -I tools/build_app.py --wasm sdk/apps/demo OUT.wasm
+                                                 the same sources for the browser simulator
+                                                 (sdk/sim/host.c provides the API; Theme Studio runs it)
 
 The app is compiled with -fropi and linked twice, at two different base addresses; the two images must be
 byte-identical, which proves the code runs wherever the loader puts it. Writable data is refused. The
@@ -38,7 +41,37 @@ def link(objs, base, td):
     return open(binf, "rb").read(), sizes, syms
 
 
+WASM_CFLAGS = ["-std=c11", "--target=wasm32", "-O2", "-ffreestanding", "-fno-builtin", "-nostdlib",
+               "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "sdk", "include")]
+
+
+def app_api(src):
+    mj = os.path.join(src, "app.json")
+    api = json.load(open(mj)).get("api", 0) if os.path.exists(mj) else 0
+    if not (isinstance(api, int) and 0 <= api <= MAX_API):
+        raise SystemExit("%s: api must be 0..%d" % (mj, MAX_API))
+    return api
+
+
+def build_wasm(src, out):
+    """Compile the app with sdk/sim/host.c for wasm32; exports sim_start / sim_event / sim_has_handler."""
+    cs = sorted(os.path.join(src, f) for f in os.listdir(src) if f.endswith(".c"))
+    cs.append(os.path.join(ROOT, "sdk", "sim", "host.c"))
+    with tempfile.TemporaryDirectory() as td:
+        objs = []
+        for c in cs:
+            o = os.path.join(td, os.path.basename(c) + ".wo")
+            subprocess.run(["clang"] + WASM_CFLAGS + ["-c", c, "-o", o], check=True)
+            objs.append(o)
+        subprocess.run(["wasm-ld", "--no-entry", "--export-dynamic", "-z", "stack-size=65536",
+                        "--initial-memory=1048576", "-o", out] + objs, check=True)
+    print("%s: API v%d, browser build %d bytes -> %s" % (os.path.basename(src.rstrip("/")), app_api(src),
+                                                         os.path.getsize(out), out))
+
+
 def main():
+    if sys.argv[1] == "--wasm":
+        return build_wasm(sys.argv[2], sys.argv[3])
     if sys.argv[1] == "--all":
         apps = os.path.join(ROOT, "sdk", "apps")
         os.makedirs(sys.argv[2], exist_ok=True)
@@ -50,10 +83,7 @@ def main():
 
 
 def build(src, out):
-    mj = os.path.join(src, "app.json")
-    api = json.load(open(mj)).get("api", 0) if os.path.exists(mj) else 0
-    if not (isinstance(api, int) and 0 <= api <= MAX_API):
-        raise SystemExit("%s: api must be 0..%d" % (mj, MAX_API))
+    api = app_api(src)
     cs = sorted(os.path.join(src, f) for f in os.listdir(src) if f.endswith(".c"))
     with tempfile.TemporaryDirectory() as td:
         objs = []

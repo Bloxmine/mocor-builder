@@ -201,6 +201,41 @@ def _build_files(name):
     return out
 
 
+# ----- SDK apps (Apps tab): list, build for the phone (.APP) and for the browser simulator (.wasm) -----
+SDK_APPS = os.path.join(ROOT, "sdk", "apps")
+SDK_BUILD = os.path.join(ROOT, "sdk", "build")
+APP_RE = re.compile(r"^[a-z0-9_]{1,8}$")
+
+
+def sdk_apps():
+    out = []
+    for d in sorted(os.listdir(SDK_APPS)) if os.path.isdir(SDK_APPS) else []:
+        src = os.path.join(SDK_APPS, d)
+        if not (APP_RE.match(d) and os.path.isdir(src)):
+            continue
+        mj = os.path.join(src, "app.json")
+        meta = json.load(open(mj)) if os.path.exists(mj) else {}
+        built = {ext: os.path.exists(os.path.join(SDK_BUILD, d.upper() + ext)) for ext in (".APP", ".wasm")}
+        out.append(dict(name=d, api=meta.get("api", 0), title=meta.get("name", d), file=d.upper() + ".APP",
+                        sources=sorted(f for f in os.listdir(src) if f.endswith((".c", ".h", ".json"))), built=built))
+    return out
+
+
+def sdk_build(name):
+    if not APP_RE.match(name) or not os.path.isdir(os.path.join(SDK_APPS, name)):
+        raise FileNotFoundError(name)
+    os.makedirs(SDK_BUILD, exist_ok=True)
+    src = os.path.join(SDK_APPS, name)
+    tool = os.path.join(TOOLS, "build_app.py")
+    log, ok = [], True
+    for args in ([src, os.path.join(SDK_BUILD, name.upper() + ".APP")],
+                 ["--wasm", src, os.path.join(SDK_BUILD, name.upper() + ".wasm")]):
+        r = subprocess.run([sys.executable, "-I", tool] + args, capture_output=True, text=True)
+        log.append((r.stdout + r.stderr).strip())
+        ok = ok and r.returncode == 0
+    return dict(ok=ok, log="\n".join(log), app=next(a for a in sdk_apps() if a["name"] == name))
+
+
 def run_build(name, preview):
     d = theme_dir(name)
     bd = os.path.join(d, "build")
@@ -252,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ThemeStudio/1"
 
     def log_message(self, fmt, *a):
-        if "/api/" in (a[0] if a else ""):
+        if "/api/" in (str(a[0]) if a else ""):
             sys.stderr.write("%s\n" % (fmt % a))
 
     # ----- helpers -----
@@ -372,6 +407,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "max-age=3600")
                 self.end_headers()
                 return self.wfile.write(png)
+            if p == "/api/sdk/apps":
+                return self.send_json(sdk_apps())
+            if p.startswith("/sdk-build/"):
+                return self.send_file(self.safe_join(SDK_BUILD, p[len("/sdk-build/"):]))
+            m = re.match(r"^/api/sdk/source/([a-z0-9_]{1,8})/([A-Za-z0-9_.-]+)$", p)
+            if m:
+                f = self.safe_join(os.path.join(SDK_APPS, m.group(1)), m.group(2))
+                return self.send_json(dict(name=m.group(2), text=open(f, encoding="utf-8", errors="replace").read()))
             if p == "/api/themes":
                 os.makedirs(THEMES, exist_ok=True)
                 return self.send_json(sorted(d for d in os.listdir(THEMES)
@@ -391,6 +434,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             p = urllib.parse.urlparse(self.path).path
+            m = re.match(r"^/api/sdk/build/([a-z0-9_]{1,8})$", p)
+            if m:
+                return self.send_json(sdk_build(m.group(1)))
             if p == "/api/themes":
                 name = json.loads(self.body(4096) or b"{}").get("name", "")
                 os.makedirs(theme_dir(name), exist_ok=True)
