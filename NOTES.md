@@ -1316,6 +1316,12 @@ cleans the D-cache over it, invalidates the I-cache, `dsb`/`isb`, calls `app_mai
 frees it. Every failure is written into the window as text. Checked in the disassembly: API table
 contents, the even (ARM) addresses of both cache routines, and the entry call (`buf + 32 + entry`).
 
+✅ **On hardware (2026-11-27): "Loaded from SD" - the app was read from `E:\APPS\HELLO.APP`, run from
+the heap, filled the window through the API table, and Back closed it.** This confirms on the phone:
+`E:` is the memory card; the stock file and allocator functions work as identified; heap memory is
+executable; the kernel's cache routines make freshly loaded code runnable; `-fropi` apps run wherever
+they are loaded.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
