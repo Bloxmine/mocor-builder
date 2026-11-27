@@ -11,7 +11,11 @@
  *   - no writable global data (.data / .bss): use the stack, or api->alloc;
  *   - no static tables of pointers (they would need relocation);
  *   - strings for the UI are UTF-16 (u"..." literals); the text control copies them, so they only need
- *     to live for the duration of the call.
+ *     to live for the duration of the call;
+ *   - apps run inside the phone OS with full privileges: a crash restarts the phone. Build text with the
+ *     bounds-checked helpers in sdk_text.h (INFO.APP v0 overran a stack buffer and did exactly that), and
+ *     keep stack frames small (well under 1 KB; use api->alloc for big buffers) - app code runs on the
+ *     stack of the phone's UI task.
  */
 #ifndef SDK_H
 #define SDK_H

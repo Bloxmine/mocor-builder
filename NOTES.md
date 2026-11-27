@@ -1362,6 +1362,12 @@ window's only control anyway. **v0.2** navigates with what demonstrably reaches 
 **Next | Open | Back** (`0x40000d48`, `0x40000cbc`, `0x40000012`), with `0xe001`/`0xfa16` taken as the left
 softkey (Next) and `0xe004`/`0xfa1b` as the middle softkey / centre key (Open); every key-range message
 is recorded as `last key`, so the screen confirms the mapping. Proper fix to come: the stock list control.
+**v0.2 on hardware:** Next moves the marker; **the left softkey sends `0xe001`** (param a DRAM pointer,
+`0x83dc3ec0`). **INFO restarted the phone** - my bug, not the platform's: it built 220 characters + NUL
+into `u16 buf[200]` on the stack, overwriting `app_main`'s saved registers and return address. So an app
+crash restarts the phone (MOCOR's exception handling). Fixed with `sdk/include/sdk_text.h`, a
+bounds-checked UTF-16 text builder (never writes past cap - 1, always NUL-terminated), now used by INFO;
+`sdk.h` documents the rule and asks for small stack frames (apps run on the UI task's stack).
 
 ## Open questions
 
