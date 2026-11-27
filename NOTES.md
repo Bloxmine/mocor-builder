@@ -1650,7 +1650,7 @@ Checked headless (Node, mock network: query bytes, a CNAME + A answer with compr
 pending then done, a two-part reply then close). The simulator has no network (a browser has no raw
 sockets): `net_start` reports `SDK_NET_FAILED`.
 
-### App SDK, M3 step 6: API v4 - TLS through the firmware's mbedtls (2026-11-27, built, awaiting hardware)
+### App SDK, M3 step 6: API v4 - TLS through the firmware's mbedtls (2026-11-27, verified on hardware)
 
 The MMI links **mbedtls 2.24** (`Third-party/mbedtls/V224/src/ssl_tls.c`, `ssl_msg.c`, `ssl_cli.c`) with its
 debug messages compiled in (`=> handshake`, `=> read`, `=> write`, `=> free`...), and also a second TLS
@@ -1690,6 +1690,9 @@ tls"), `tls_handshake` (1 / 0 / error), `tls_send`, `tls_recv` (close-notify →
 want read/write). Closing a socket frees the TLS over it; ending the app frees everything. Checked in
 the disassembly: `entropy_add_source(ctx, source, st, 32, [sp] = 1)`, `ctr_drbg_seed(drbg, entropy_func,
 entropy, "nokia235 sdk tls", 16)`, the `mrrc` CNTPCT read.
+
+**v0.7 on hardware (2026-11-27): the TLS handshake and HTTPS fetch work** (user: "Everything is okay with
+the handshake"). API v4 is verified on the phone (encrypted; certificates still unchecked).
 
 `sdk/apps/nettest` (now API v4) runs the plain HTTP fetch and then the same over TLS on port 443, logging
 the handshake time. Checked headless (Node, mock network and TLS).
