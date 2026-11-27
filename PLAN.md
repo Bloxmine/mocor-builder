@@ -44,8 +44,9 @@ the codec bring-up work done for Route A is parked (NOTES.md, "The whole state m
 | M0 | Research: the handler's calling convention; where loader code can live; the stock "open window", file and memory functions | ✅ mostly done 2026-11-27 (NOTES.md, "App SDK, M0"): handlers are `void(void)`; `MMK_CreateWin` = `0x885644e0` and the window-table format decoded; `MMK_CloseWin` likely `0x880e75ae`; open-window message likely `0xf021`. Open: other message IDs; code placement - appending after the image looks right (16 MiB demand-paged-looking window) but is unproven, and M1 doubles as the test. File/memory APIs deferred to M2. |
 | M1 | **Hello, world from the main menu**: a patched menu row runs code that shows a window with text and returns on the right soft key | ✅ **done on hardware 2026-11-27**: appended code is paged in and runs; M1.1 closes on Back; M1.2 shows our own title and text through the stock text control. Built as: `sdk/m1/hello.c` (68 bytes at `0x88c00000`, NAND block 413) opens a window titled HELLO; Air Strike's menu handler points at it. `flashtest/stepA1_read_mmi.sh` (read) → `stepA2_sdk_hello.sh` (write) → `stepA0_undo_sdk.sh` (undo). Also answers whether code appended after the image is paged in |
 | M2 | **App packages on the SD card.** A small loader in the MMI reads an SDK-format package (e.g. `APPS/NAME.APP`) into RAM and runs it with API table v0 | ✅ **works on hardware 2026-11-27**: `sdk/loader/loader.c` (block 413) loads `E:\APPS\HELLO.APP` (`sdk/apps/hello`, built by `tools/build_app.py`, format in `sdk/include/sdk.h`) and runs it |
-| M3 | **App manager** (user's idea): list, run, install apps; API table v1 (events: keys, timers), more examples | ⏳ step 1 verified 2026-11-27 (App manager lists and runs `E:\APPS\*.APP`; examples `hello`, `info`). Step 2 verified: v0.3 uses the stock list control (arrow keys), and `themes/sdk-apps` gives the menu slot an "Apps" icon and label |
+| M3 | **App manager** (user's idea): list, run, install apps; API table v1 (events: keys, timers), more examples | ⏳ step 1 verified 2026-11-27 (App manager lists and runs `E:\APPS\*.APP`; examples `hello`, `info`). Step 2 verified: v0.3 uses the stock list control (arrow keys), and `themes/sdk-apps` gives the menu slot an "Apps" icon and label. Step 3 built: **API v1** (canvas window, paint/key/timer/close events, fill and text drawing, one timer; `sdk/apps/demo`) |
 | M4 | **Packages linked to menu entries** (user's request, 2026-11-27): each installed app gets its own entry in the stock main menu and launches its package - see below | adding an app = copying a package and installing it |
+| M5 | **IDE with a visual app builder** (user's request, 2026-11-27): grow Theme Studio (`tools/webapp`) into the SDK's IDE - see below | an app can be designed, built and previewed in the browser without writing C |
 
 ### Packages and menu entries (M2-M4 design direction)
 
@@ -78,6 +79,26 @@ the codec bring-up work done for Route A is parked (NOTES.md, "The whole state m
     (`E:\APPS\<NAME>\`) for settings and saves.
 - **Install / remove** in mocor recovery remains possible as a fallback, since it already reads the card
   and writes the resource partition safely.
+
+### IDE and visual app builder (M5 design direction)
+
+Theme Studio (`tools/webapp/server.py`, `127.0.0.1:8235`) already has what an IDE needs around the code:
+a simulated 240x320 screen matched to photos of the phone, the real fonts, icons and strings decoded
+from the dump, a build step, and flash scripts with read-back verification. The SDK side grows into it:
+
+- **Project = an app folder** (`sdk/apps/NAME/`: C sources + `app.json`). `app.json` already carries the
+  API version and name; it gains the icon and the visual layout. Build = `tools/build_app.py`, output an
+  `.APP` to copy to `E:\APPS\` (later: straight to the card or phone).
+- **Visual builder.** Screens are drawn on the simulated canvas from blocks that map 1:1 to API v1 calls
+  (filled rectangles, text in a size and colour, later images), and events are wired to actions (key →
+  move / change screen / start timer). The builder writes `app.json` + generated C (a table-driven
+  runtime app), so a designed app is built and run exactly like a hand-written one, and C can be mixed in.
+- **Simulator.** The same API v1 implemented in JavaScript (fill, text with the phone's font, keys from
+  the keyboard or an on-screen keypad, timers) previews an app before it goes to the phone. The demo
+  app and the hardware results are the reference for matching it.
+- **Icon and name** use the theme pipeline that made `themes/sdk-apps` (menu icon images + strings).
+- Order: API v1 on hardware first (the builder can only offer what the phone does), then the simulator
+  for v1, then the visual editor on top.
 
 ## Risks
 

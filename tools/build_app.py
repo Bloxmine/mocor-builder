@@ -8,11 +8,14 @@
 The app is compiled with -fropi and linked twice, at two different base addresses; the two images must be
 byte-identical, which proves the code runs wherever the loader puts it. Writable data is refused. The
 header records the code size, the entry point (app_main, placed first) and a CRC-32 the loader checks.
+
+An optional app.json next to the sources describes the app: {"api": 1} selects the API version (0 = text
+window, the default; 1 = canvas window with events - see sdk/include/sdk.h).
 """
-import os, struct, subprocess, sys, tempfile, zlib
+import json, os, struct, subprocess, sys, tempfile, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAGIC, HDR, API_VERSION = 0x50504153, 32, 0
+MAGIC, HDR, MAX_API = 0x50504153, 32, 1
 CFLAGS = ["-std=c11", "--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os",
           "-ffreestanding", "-fno-builtin", "-nostdlib", "-fropi", "-mno-unaligned-access", "-ffunction-sections",
           "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "sdk", "include")]
@@ -47,6 +50,10 @@ def main():
 
 
 def build(src, out):
+    mj = os.path.join(src, "app.json")
+    api = json.load(open(mj)).get("api", 0) if os.path.exists(mj) else 0
+    if not (isinstance(api, int) and 0 <= api <= MAX_API):
+        raise SystemExit("%s: api must be 0..%d" % (mj, MAX_API))
     cs = sorted(os.path.join(src, f) for f in os.listdir(src) if f.endswith(".c"))
     with tempfile.TemporaryDirectory() as td:
         objs = []
@@ -58,16 +65,16 @@ def build(src, out):
         b, _, _ = link(objs, "0x81234560", td)
     for line in sizes.splitlines():
         if line.startswith(".data") and int(line.split()[1]):
-            raise SystemExit("the app has writable data (.data/.bss): not allowed in SDK v0")
+            raise SystemExit("the app has writable data (.data/.bss): not allowed - use api->alloc")
     if a != b:
         raise SystemExit("the app is not position independent (its bytes depend on the load address) - "
                          "avoid static tables of pointers")
     if syms.get("app_main") != 0:
         raise SystemExit("app_main must come first")
-    hdr = struct.pack("<IHHIII12x", MAGIC, HDR, API_VERSION, len(a), 1, zlib.crc32(a) & 0xffffffff)
+    hdr = struct.pack("<IHHIII12x", MAGIC, HDR, api, len(a), 1, zlib.crc32(a) & 0xffffffff)
     open(out, "wb").write(hdr + a)
-    print("%s: %d bytes of code, position independent (checked), crc32 %08x -> %s"
-          % (os.path.basename(src.rstrip("/")), len(a), zlib.crc32(a) & 0xffffffff, out))
+    print("%s: API v%d, %d bytes of code, position independent (checked), crc32 %08x -> %s"
+          % (os.path.basename(src.rstrip("/")), api, len(a), zlib.crc32(a) & 0xffffffff, out))
 
 
 if __name__ == "__main__":

@@ -1418,6 +1418,73 @@ reads "Apps". Write it with `flashtest/step4_theme.sh sdk-apps`; undo with
 after `BSL_REP_VER`, before the loader ran, so nothing was written; a retry worked. The main menu shows the
 orange Apps icon, and the App manager's menu works (user: "the icon shows up and the menu works properly").
 
+### App SDK, M3 step 3: API v1 - events, drawing, timers (2026-11-27, built, awaiting hardware)
+
+Found offline in a full Thumb disassembly of the MMI image (`llvm-objdump` over `11_mmi_app.bin` at
+`0x88000000`, ~5 M lines, kept out of the repo).
+
+**Key messages: `0xfa00 | key code` = key press.** Counts of `movw #0xfaXX` across the image: `0xfa01`-
+`0xfa04` ~30 each, `0xfa08`-`0xfa13` (12 consecutive), `0xfa16` 88, `0xfa17` 54, `0xfa1b` 14. A jump table at
+`0x880fff78` (an on-screen keypad: control ids `0x150032 + n` → key messages) fixes the digits: buttons
+0-9 → `0xfa08`-`0xfa11`, then `*` `0xfa12`, `#` `0xfa13`, then `0xfa01`-`0xfa04` (up, down, left, right - order
+by MOCOR convention, not proven), the middle softkey `0xe004` and cancel `0xfa17`. The same codes appear
+with `0xfb`, `0xfc` (`0xfb08`-`0xfb13`, `0xfc08`-`0xfc13`) and `0xfd` - taken to be release, long press and
+repeat; the demo app shows the raw message to confirm.
+
+**Timers** (code next to the `mmk_timer.c` strings, `0x8853c4xx`-`0x8853c7xx`):
+
+| Function | Address | Notes |
+|---|---|---|
+| create (owner, ?, ?, ms, is_period, …) → u8 id | `0x8853c4c6` | ms 0 → 0; ids wrap 0xff → 0x0e; 32 slots |
+| window timer (win, ms, is_period, 0, 0) → id | `0x8853c6a0` | 114 calls; id → handle, checks the window is open |
+| callback timer (ms, fn, param, is_period, 0, 0) → id | `0x8853c5d4` | 140 calls; `fn(u8 id, u32 param)` |
+| stop (id) → 1 if it existed | `0x8853c6de` | 546 calls |
+
+On expiry (`0x8853c7b8`): a timer with an owner gets **message `0xf020` with param → its u8 id**
+(`0x8853569c(handle, 0xf020, &id)`); otherwise `fn(id, param)`. One-shot timers are then deleted.
+
+**Window messages, now consistent:** `0xf020` timer, `0xf021` open, **`0xf022` close** (the branches for
+it in 94 handlers most often call the kernel's free-variant `0x81098f03`, via veneer `0x880d7888`), `0xf023`
+lose focus (by order), `0xf024` get focus (Torch repaints there), `0xf025` full paint.
+
+**Drawing** (LCD device = `{u32 0, u32 0}` in every stock call):
+
+| Function | Address | Notes |
+|---|---|---|
+| fill rect (dev, rect by value, rgb565) | `0x88569e84` | 156 calls; rect `{s16 left, top, right, bottom}`, inclusive |
+| full-screen rect (&rect) | `0x8857153e` | `{0, 0, w-1, h-1}` |
+| client rect (&rect) | `0x885715e0` | top = title bar height, bottom = h-1-39 (above the softkeys); Help fills it on paint |
+| LCD size (lcd, &w16, &h16) | `0x880e6a3e` | (earlier taken for a string-width call - wrong) |
+| draw text (dev, rect, clip, &{wchar *, u16 len}, style, state, dir) | `0x880e6382` | 173 calls, `guistring.c`; refuses null/empty strings |
+| repaint the focused window () | `0x88a0dd94` | a stock timer callback calls it after changing state |
+
+Text style, from callers that build it inline (e.g. `0x880ecb7a`): zeroed struct, **+0 font size in
+pixels** (stock values 8-52; the UI font is a scalable TrueType), **+4 colour** (u16 RGB565), +8 alignment
+(0 there). That caller passes state `0x3015` and dir `-1`; the loader copies all of it. Common states:
+`0x3011`, `0x1011`, `0x2011`.
+
+**API v1** (`sdk/include/sdk.h`): the app's `app.json` says `"api": 1` and `tools/build_app.py` writes that
+into the header. The loader (v0.4, 4446 bytes) then opens a **canvas window** - Help's id, title and Back,
+no controls, so every key reaches it - instead of the text window, and keeps the code loaded:
+- `set_handler(fn, ctx)` - fn must lie inside the app's code; events PAINT (the client area is cleared to
+  black first), KEY (`raw << 16 | kind << 8 | code`; `0xe001` / `0xe004` reported as OK / centre presses),
+  TIMER, CLOSE;
+- `redraw()` (the stock repaint; ignored during paint), `client(&r)`, `fill(&r, colour)`,
+  `text(&r, w, len, colour, size)`, `timer(ms)` (one one-shot window timer, re-armed on each `0xf020`;
+  armed at the first paint if MOCOR refused it while the window was opening), `close()` (done after the
+  event returns).
+- Back always closes. Close, from Back or `0xf022`: stop the timer, send CLOSE, free the code. If the list
+  window gets `0xf022` while an app is open (the red key closes everything), the app window frees the
+  state afterwards.
+- v0 apps (`hello`, `info`) still get the text window, unchanged.
+- The v1 API functions find the state with `get_add_data(APP_WIN_ID)`: the loader image has no writable
+  globals.
+- Checked in the disassembly: draw-text arguments (`r1` = `r2` = rect, `r3` = &string, style / `0x3015` /
+  -1 on the stack, size at style+0, colour at +4) and fill (rect in `r1:r2`, colour `r3`).
+
+`sdk/apps/demo` (v1, 1675 bytes): a square moved by the arrows, 0-9 colours, a timer bar (10 Hz), `#`
+pauses the timer, `*` closes via `api->close()`, and the last key's raw message, code and kind on screen.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).

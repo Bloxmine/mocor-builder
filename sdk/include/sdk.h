@@ -1,11 +1,20 @@
-/* App SDK for the Nokia 235 4G (TA-1614) stock OS - version 0.
+/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 1.
  *
  * An app is a position-independent blob of Thumb code with a 32-byte header (an .APP file). The loader
- * (sdk/loader/loader.c, reached from a main-menu entry) reads it from the memory card, checks it, and
- * calls its entry point with a pointer to the API table below, the id of the window it opened for the
- * app, and the id of that window's text control.
+ * (sdk/loader/loader.c, the App manager) reads it from the memory card, checks it, opens a window for it
+ * and calls its entry point with a pointer to the API table below, the id of that window and, for v0
+ * apps, the id of the window's text control.
  *
- * Rules for app code (v0):
+ * Which window an app gets depends on the API version in its header (sdk/apps/NAME/app.json, "api"):
+ *   v0  a text window (title, a scrolling text control, Back). The app fills it in app_main and returns;
+ *       the loader frees the code right away. Only the v0 part of the table may be used.
+ *   v1  a canvas window (title, Back, no controls), so the app gets every key. app_main registers an
+ *       event handler with api->set_handler and returns 0; the code stays loaded until the window
+ *       closes. The loader then calls the handler with SDK_EV_PAINT (draw now: the client area has been
+ *       cleared to black), SDK_EV_KEY, SDK_EV_TIMER and finally SDK_EV_CLOSE (free everything).
+ *       Back (the right softkey) always closes the app. text_ctrl_id is 0.
+ *
+ * Rules for app code:
  *   - compile with -fropi (read-only position independence): code and constant data are addressed
  *     relative to the program counter, so the app runs wherever it is loaded;
  *   - no writable global data (.data / .bss): use the stack, or api->alloc;
@@ -24,7 +33,38 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define SDK_API_VERSION 0
+#define SDK_API_VERSION 1
+
+/* a screen rectangle in pixels, inclusive on all sides (the stock GUI_RECT_T); the screen is 240x320 */
+struct sdk_rect { short left, top, right, bottom; };
+
+/* events (v1): handler(ctx, event, arg) returns 1 if it used the event, 0 to let the phone handle it */
+enum {
+	SDK_EV_PAINT = 1,		/* arg 0: draw the client area now (api->fill, api->text) */
+	SDK_EV_KEY = 2,			/* arg: see SDK_KEY_* below */
+	SDK_EV_TIMER = 3,		/* arg 0: the timer started with api->timer fired */
+	SDK_EV_CLOSE = 4,		/* arg 0: the window is closing; free what you allocated, return */
+};
+typedef int (*sdk_handler)(void *ctx, u32 event, u32 arg);
+
+/* SDK_EV_KEY arg: (raw message << 16) | (kind << 8) | code. The raw message is the phone's own key
+ * message: 0xfa00 | code for a key press. Kinds 1-3 are inferred from the firmware's message ranges
+ * (0xfb.., 0xfc.., 0xfd..) and still to be confirmed on the phone. The left and middle softkeys may also
+ * arrive as 0xe001 / 0xe004; the loader reports those as SDK_KEY_OK / SDK_KEY_CENTRE presses. */
+#define SDK_KEY_CODE(arg) ((arg) & 0xffu)
+#define SDK_KEY_KIND(arg) ((arg) >> 8 & 0xffu)
+#define SDK_KEY_RAW(arg)  ((arg) >> 16)
+enum { SDK_KEY_PRESS = 0, SDK_KEY_RELEASE = 1, SDK_KEY_LONG = 2, SDK_KEY_REPEAT = 3 };
+enum {
+	SDK_KEY_UP = 0x01, SDK_KEY_DOWN = 0x02, SDK_KEY_LEFT = 0x03, SDK_KEY_RIGHT = 0x04,
+	SDK_KEY_0 = 0x08,		/* SDK_KEY_0 + n for digit n, 0..9 */
+	SDK_KEY_STAR = 0x12, SDK_KEY_HASH = 0x13,
+	SDK_KEY_OK = 0x16,		/* left softkey */
+	SDK_KEY_CENTRE = 0x1b,		/* centre (select) key */
+};
+
+/* colours are RGB565 */
+#define SDK_RGB(r, g, b) ((u16)(((r) & 0xf8) << 8 | ((g) & 0xfc) << 3 | (b) >> 3))
 
 struct sdk_api {
 	u32 version;			/* SDK_API_VERSION */
@@ -35,6 +75,14 @@ struct sdk_api {
 	/* memory (the stock allocator) */
 	void *(*alloc)(u32 size);
 	void (*free)(void *p);
+	/* ---- v1: only in the canvas window (api_version >= 1 in the app's header) ---- */
+	void (*set_handler)(sdk_handler fn, void *ctx);	/* fn must be a function of this app */
+	void (*redraw)(void);				/* ask for an SDK_EV_PAINT soon */
+	void (*client)(struct sdk_rect *r);		/* the drawable area: below the title, above the softkeys */
+	void (*fill)(const struct sdk_rect *r, u16 colour);
+	void (*text)(const struct sdk_rect *r, const u16 *wstr, u32 len, u16 colour, u32 size);	/* size in px, 8..52 */
+	int (*timer)(u32 ms);				/* SDK_EV_TIMER every ms (>= 20); 0 stops it. Call set_handler first */
+	void (*close)(void);				/* close the app's window, as Back does */
 };
 
 /* the entry point every app provides; return 0 on success */
@@ -47,7 +95,7 @@ int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);
 struct sdk_app_header {
 	u32 magic;
 	u16 header_size;		/* 32 */
-	u16 api_version;		/* the SDK_API_VERSION the app was built for */
+	u16 api_version;		/* the API the app uses: 0 or 1 (from its app.json) */
 	u32 code_size;			/* bytes of code after the header */
 	u32 entry;			/* offset of app_main in the code, Thumb bit set */
 	u32 crc32;			/* of the code (IEEE, as zlib.crc32) */
