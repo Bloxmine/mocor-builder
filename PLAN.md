@@ -42,10 +42,28 @@ the codec bring-up work done for Route A is parked (NOTES.md, "The whole state m
 | # | Milestone | Proves |
 |---|---|---|
 | M0 | Research: the handler's calling convention; where loader code can live; the stock "open window", file and memory functions | ✅ mostly done 2026-11-27 (NOTES.md, "App SDK, M0"): handlers are `void(void)`; `MMK_CreateWin` = `0x885644e0` and the window-table format decoded; `MMK_CloseWin` likely `0x880e75ae`; open-window message likely `0xf021`. Open: other message IDs; code placement - appending after the image looks right (16 MiB demand-paged-looking window) but is unproven, and M1 doubles as the test. File/memory APIs deferred to M2. |
-| M1 | **Hello, world from the main menu**: a patched menu row runs code that shows a window with text and returns on the right soft key | our code runs *inside* the stock OS, cooperatively |
-| M2 | Loader: the menu row loads `APPS/HELLO.BIN` from the card and runs it with API table v0 | apps live outside the firmware |
-| M3 | API table v1 + SDK v0: header, build script, 2-3 example apps (a clock, a note pad, a small game) | others can write apps |
-| M4 | Launcher listing the card's apps; app icons and names from the `.BIN` header | adding an app = copying a file |
+| M1 | **Hello, world from the main menu**: a patched menu row runs code that shows a window with text and returns on the right soft key | ⏳ built 2026-11-27, awaiting hardware: `sdk/m1/hello.c` (68 bytes at `0x88c00000`, NAND block 413) opens a window titled HELLO; Air Strike's menu handler points at it. `flashtest/stepA1_read_mmi.sh` (read) → `stepA2_sdk_hello.sh` (write) → `stepA0_undo_sdk.sh` (undo). Also answers whether code appended after the image is paged in |
+| M2 | **App packages on the SD card.** A small loader in the MMI reads an SDK-format package (e.g. `APPS/NAME.APP`) into RAM and runs it with API table v0 | apps live outside the firmware |
+| M3 | API table v1 + SDK v0: header, linker script, build script that produces the package, 2-3 example apps | others can write apps |
+| M4 | **Packages linked to menu entries** (user's request, 2026-11-27): each installed app gets its own entry in the stock main menu and launches its package - see below | adding an app = copying a package and installing it |
+
+### Packages and menu entries (M2-M4 design direction)
+
+- **Package format** (SDK-defined): a header with magic, SDK/API version, entry offset, size and CRC; the
+  app's name (per language) and icons (the menu uses 76x76 for the grid and 160x160 for the big-icon
+  style); then the code. Code is built position-independent or relocated by the loader, since its load
+  address is a RAM buffer.
+- **Menu slots.** The main menu is `{menu_id, text_id, icon, icon2, handler}` rows plus the NV list of
+  shown ids (`tools/nv_menu.py`, hardware-verified). A set of rows becomes *app slots*: each slot's
+  handler is a tiny stub `run_slot(k)` that loads whatever package is installed in slot k. Showing,
+  hiding and ordering slots uses the existing NV path.
+- **Names and icons.** A row's `text_id` and icons are resource ids, and the resource partition is
+  already writable from the SD card by mocor recovery ("Restore from SD card"). So *installing* an app
+  can mean: recovery writes the slot's name strings and icons into the resources and records the slot →
+  package mapping on the card; the next boot shows it in the menu. (Alternative to investigate: setting a
+  menu item's text from a string at runtime, which needs no resource write.)
+- **Install / remove** flows would live in mocor recovery first (it already reads the card and writes
+  the resource partition safely), and later perhaps in an "App manager" app in the stock OS.
 
 ## Risks
 

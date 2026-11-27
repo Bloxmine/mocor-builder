@@ -1190,6 +1190,34 @@ selecting the item crashes - only then, never at boot - and restoring the MMI bl
 
 Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
 
+### App SDK, M1: hello window from the main menu (2026-11-27, built, awaiting hardware)
+
+- **Window ID.** Air Strike opens through a games framework (`0x8859a1b8(7, …)`), not a plain window,
+  so its ID isn't reusable. Torch (hidden from the menu) opens a plain window, table `0x88642c50`, ID
+  **`0x00150022`** - a real, registered ID nothing else should have open. Invented IDs were avoided: a
+  window index past a module's range could index past a per-module array. Caveat: if a home-screen
+  long-press opens Torch's *window* (not just the LED), it shares the ID - a reuse, not a crash.
+- **Return values.** Torch's handler starts with `r5 = 1` and sets `r5 = 0` on its default path:
+  `MMI_RESULT_TRUE` = 1, not handled = 0. It also sends itself `0xf025` via `0x88535864` (send message).
+- **Texts** (module 0 strings): `0x40000813` "HELLO", `0x40000001` "", `0x40000012` "Back",
+  `0x40000010` "Select", `0x40000019` "Options", `0x40000cd7` "OK"; Air Strike's row text `0x400011ba`.
+- **The app** (`sdk/m1/hello.c`, 68 bytes, linked at `0x88c00000` = NAND block 413, blank in the dump):
+  `hello_open()` tail-calls `MMK_CreateWin(table, 0)`; the table is `f001 hello_msg | f002 0x00150022 |
+  f021 HELLO | f020 "" "" Back | f030`; `hello_msg` returns 0 for everything. Read-only, no data.
+- **The patch** (`tools/build_sdk_m1.py`): Air Strike (`menu_id 0x1c`, handler `0x880f6db9`) appears in
+  both copies of the menu table, both styles - four handler words, three pages: block 330 pages 20 and
+  21, block 367 page 0. Block 366 is read and checked but unchanged. Each read-back only *identifies*
+  the known version on the phone (original, or the boot-chain test's block 330); the new block is built
+  from that file, so a raw-read bit-flip can't be baked into fresh ECC. Every changed word must hold the
+  expected old value; unchanged pages must regenerate their exact spare; empty app pages stay erased.
+  Checked offline: re-reading the patched image gives handler `0x88c00001` in all four rows.
+- **Scripts:** `flashtest/stepA1_read_mmi.sh` (read 330/366/367/413, then `--check`),
+  `stepA2_sdk_hello.sh` (build, then write 413 → 330 → 367 with read-back verify; stopping half-way is
+  harmless), `stepA0_undo_sdk.sh` (blocks back as they were, 413 erased).
+- **Shell pitfall found while checking addresses:** zsh gives `|` higher precedence than `*`, so
+  `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
+  `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
