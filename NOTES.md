@@ -1500,6 +1500,78 @@ square ("It works now, the bar moves and keys work"). **API v1 is verified on th
 paint / key / timer / close events, fill, text, redraw, timer and close. Still open: the raw values of long
 press and key repeat (`0xfc..` / `0xfd..` expected).
 
+### App SDK, M3 step 4: API v2 and the browser simulator (2026-11-27, built, awaiting hardware)
+
+**Simulator (Theme Studio, Apps tab - PLAN.md M5 step 1).** `tools/build_app.py --wasm` compiles an app's
+own C files with `sdk/sim/host.c` for wasm32 (clang 23, wasm-ld): the host has the API table and a
+first-fit allocator and imports drawing, timer, redraw, close, ticks, text width, blit and files from
+`tools/webapp/static/sdk.js`, which behaves like the App manager (canvas window, client area `{0, 28,
+239, 281}` - from `0x885715e0`: top = `0x885715b8()` = 28 in portrait, bottom = h-1-39 - cleared before each
+paint, redraw/close after the event, one re-armed timer, Back closes). Text uses the phone's own font
+(`extracted/fonts/ui_font0.ttf`). Files live in localStorage. `#view=apps&run=NAME` starts an app.
+Checked headless (Node: DEMO and CATCH event flows; Chromium screenshots of both).
+
+**New firmware functions (API v2):**
+
+| What | Address | How it was found |
+|---|---|---|
+| ms tick (kernel) | `0x80d1dca0` | Thumb; `ldr r0, =0x40230000; ldr r0, [r0, #0xc]` - the counter the recovery reads as milliseconds |
+| text width (style, &{w, len}, state) → u16 | `0x880e4e4a` | `guistring.c`, 43 callers; one builds a style and compares the result with a rect width |
+| screen rect → layer rect (&out, 0, dev, rect lo, hi) | `0x88566dbe` | first call in the stock fill `0x88569e84` |
+| layer info (dev, &stride, &w, &h, &buf) | `0x88566d78` | 22 callers; copies `{stride, w, h, buf}` from `0x88566ce6` |
+| layer format (dev) | `0x8852311c` | 3 by default; 0 and 9 take the fill's ARGB8888 path (`0x88566cc8` = RGB565 → ARGB, alpha 0xff), the rest the RGB565 path |
+| mark dirty (dev, rect lo, hi) | `0x8804965c` | 50 callers; the fill and draw-text end with it |
+| `SFS_WriteFile` (h, buf, n, &done, 0) | `0x8809e298` | public stub after `SFS_WriteFileInternal` (names from the SFS trace table at `0x8862ee99`) |
+| `SFS_SetFilePointer` (h, -, s64 offset in r2:r3, origin) | `0x8809e32a` | 43 callers; origin 0 (16 uses), 2 (4), 1 (1) = set / end / current |
+| `SFS_CreateDirectory` (path) | `0x8809d95c` | callers check existence first (`0x88a074d6`) |
+| `SFS_DeleteFile` (path, 0) | `0x8809da3e` | |
+| open modes | | `0x31` open existing + read, `0x22` create always + write, `0x42` open always + write, `0x12` create new + write |
+
+**App manager v0.5** (6242 bytes, worst stack frame 224 bytes): API table v2 = v1 + `ticks`, `text_width`,
+`blit(x, y, w, h, rgb565, key)` (written into the layer buffer as the fill does, then marked dirty),
+`file_open/read/write/seek/size/close/delete` in `E:\APPS\<NAME>\` (name checked: letters, digits, `_-.`,
+31 characters, no folders; the folder is created on the first write; at most 4 open, closed when the app
+ends). Checked in the disassembly: seek passes `r1` = 0, the offset in `r2:r3`, origin on the stack (as the
+stock callers); layer info gets four out-pointers with the last on the stack.
+
+`sdk/apps/catch` (API v2): catch falling coins with a paddle; sprites made at start and drawn with `blit`
+(magenta = transparent), movement timed with `ticks`, centred text with `text_width`, best score in
+`best.dat`. The headless run found a lives underflow (two coins missed in one frame), fixed.
+
+### Network: what the firmware offers (2026-11-27, research for API v3)
+
+The TCP/IP stack is in the MMI image (`tcpip:` traces), with BSD-like `sci_sock_*` calls, DNS and mbedtls
+(TLS). The best template is the **Puffin browser's network layer** (`puffin_init_network`, `[socket]`
+traces, `0x889bb7xx`-`0x889bd0xx`), which does exactly what an app needs:
+
+1. **Link settings (APN etc.):** `0x880a9e3c(sim, 0)` default index, `0x880a9ba2()` count,
+   `0x880a3d88(sim, index)` → setting (APN at +0xd7, user +0x97, password +0xb7, auth type +0x4, IP type
+   +0x174).
+2. **Activate data: `MMIAPIPDP_Active(&info)` = `0x880a2ae6`** (returns non-zero on success). Puffin's
+   info struct: +0x00 app handler id, +0x04 APN, +0x08 user, +0x0c password, +0x10 SIM, +0x1c auth type,
+   +0x54 = 3, **+0x5c callback**, +0x60 interface (0 cellular, 1 wifi), +0x64 = 2, +0x68 IP type.
+3. **Callback** `cb(cnf)`: cnf+0xc message (2 = activated, 4 / 5 = other PDP events), cnf+0x14 result (0 =
+   ok), **cnf+0x4 = netId** - the network id every socket is created on. Deactivate: `MMIAPIPDP_Deactive`
+   (address still to find; Puffin calls it in `puffin_uninit_network`).
+4. **Sockets** (wrappers at `0x880979xx`-`0x88097axx` over the `t_*` functions at `0x88489xxx`):
+
+   | Call | Address | Evidence |
+   |---|---|---|
+   | `sci_sock_socket(family, type, proto, netid)` | `0x88097972` | calls `0x88489264` ("create sock, family %d, type %d, proto %d") |
+   | `sci_sock_setsockopt(so, name, arg)` | `0x88097a28` | "setsockopt, so %x, name %x, arg %x" |
+   | `sci_sock_getsockopt` | `0x88097a4e` | "t_getsockopt" |
+   | `sci_sock_recv(so, buf, len, 0)` | `0x88097a62` | "t_recv"; Puffin's recv |
+   | `sci_sock_recvfrom` | `0x88097a6e` | "t_recvfrom" |
+   | `sci_sock_send(so, buf, len, 0)` | `0x88097a82` | Puffin's send |
+   | `sci_sock_sendto` | `0x88097a86` | "t_sendto" |
+   | `sci_sock_errno(so)` | `0x88097a9e` | 45 callers; Puffin maps 0x23 / 0x24 to "would block", 0x36 to reset |
+   | connect, close, asyncselect, gethostbyname | `0x880979c0`-`0x88097d16` | not named yet ("sci_sock_connect start" `0x88097cc0`, "sci_gethostbyname_ext() - url" `0x88097af0` are in this block) |
+
+Plan for API v3 (network): non-blocking sockets polled from the app's timer (no task signals needed),
+PDP activation through Puffin's sequence with the loader's own callback, everything torn down when the
+app ends. First a probe app on the phone (needs a SIM with data): activate, resolve a name, connect to a
+plain HTTP server, show the first bytes. TLS later through the firmware's mbedtls, as Puffin does.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
