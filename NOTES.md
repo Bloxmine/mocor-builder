@@ -1418,7 +1418,7 @@ reads "Apps". Write it with `flashtest/step4_theme.sh sdk-apps`; undo with
 after `BSL_REP_VER`, before the loader ran, so nothing was written; a retry worked. The main menu shows the
 orange Apps icon, and the App manager's menu works (user: "the icon shows up and the menu works properly").
 
-### App SDK, M3 step 3: API v1 - events, drawing, timers (2026-11-27, drawing/keys/timer verified; repaint fix awaiting hardware)
+### App SDK, M3 step 3: API v1 - events, drawing, timers (2026-11-27, verified on hardware)
 
 Found offline in a full Thumb disassembly of the MMI image (`llvm-objdump` over `11_mmi_app.bin` at
 `0x88000000`, ~5 M lines, kept out of the repo).
@@ -1495,6 +1495,10 @@ itself (softkey presses), so nothing seemed to move: **`0x88a0dd94` is not a gen
 callback that uses it was a special case. Back closed the app.
 **v0.4.1:** `redraw()` sets a flag, and after the app's handler returns the loader sends the window
 `0xf025` itself (`send_msg` `0x88535864`), as Torch does - the path App manager v0.2 used on hardware.
+**v0.4.1 on hardware (2026-11-27): it works** - the timer bar moves and the keys move and recolour the
+square ("It works now, the bar moves and keys work"). **API v1 is verified on the phone:** canvas window,
+paint / key / timer / close events, fill, text, redraw, timer and close. Still open: the raw values of long
+press and key repeat (`0xfc..` / `0xfd..` expected).
 
 ## Open questions
 
