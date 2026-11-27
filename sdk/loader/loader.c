@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.4.1 (milestone M3): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.5 (milestone M3, API v2): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -29,7 +29,14 @@
  *         append_str(w, len, user, skl, [skm, skr, ctrl, style]) 0x8831c3c4
  *   drawing (LCD dev = {0, 0}): fill_rect(dev, rect by value, rgb565) 0x88569e84
  *         client_rect(&rect) 0x885715e0   draw_text(dev, rect, clip, &{w, len}, style, state, dir) 0x880e6382
+ *   text_width(style, &{w, len}, state) -> u16 0x880e4e4a
+ *   layer: to_layer_rect(&out, 0, dev, rect lo, rect hi) 0x88566dbe
+ *          info(dev, &stride, &w, &h, &buf) 0x88566d78   format(dev) 0x8852311c (0/9 ARGB8888, else RGB565)
+ *          mark_dirty(dev, rect lo, rect hi) 0x8804965c
  *   timers: win_timer(win, ms, is_period, 0, 0) -> id 0x8853c6a0   stop_timer(id) 0x8853c6de
+ *   ms tick (kernel, reads 0x4023000c) 0x80d1dca0
+ *   write(h, b, n, &done, 0) 0x8809e298  seek(h, -, s64 off, origin) 0x8809e32a
+ *   SFS_CreateDirectory(path) 0x8809d95c  SFS_DeleteFile(path, 0) 0x8809da3e
  *   open(path, mode, 0, 0) 0x88a078ba  size(h, &n) 0x8809e3e4  read(h, b, n, &got, 0) 0x8809e242
  *   close(h) 0x88a07820   SFS_FindFirstFile(pat, &fd) 0x8809e3e8   SFS_FindNextFile(h, &fd) 0x8809e6e8
  *   SFS_FindClose(h) 0x8809e726   find data: 0x22c bytes, UTF-16 name at +0x1c
@@ -37,8 +44,6 @@
  *   D-cache clean range(addr, len) 0x8147ca10 (ARM)   I-cache invalidate all 0x8147c9e0 (ARM)
  */
 #include "sdk.h"
-
-typedef int s32;
 
 #define MMK_CreateWin         ((u32 (*)(const u32 *table, void *add_data))0x885644e1)
 #define MMK_CloseWin          ((u32 (*)(u32 win_id))0x880e75af)
@@ -59,6 +64,12 @@ struct mmi_string { const u16 *wstr; u16 len; };
 #define stock_client_rect     ((void (*)(struct sdk_rect *r))0x885715e1)
 #define stock_draw_text       ((void (*)(const u32 *dev, const struct sdk_rect *r, const struct sdk_rect *clip, \
                                          const struct mmi_string *s, const u32 *style, u32 state, s32 dir))0x880e6383)
+#define stock_text_width      ((u32 (*)(const u32 *style, const struct mmi_string *s, u32 state))0x880e4e4b)
+#define layer_rect            ((void (*)(struct sdk_rect *out, u32 mode, const u32 *dev, u32 lo, u32 hi))0x88566dbf)
+#define layer_info            ((u32 (*)(const u32 *dev, u32 *stride, u32 *w, u32 *h, u32 *buf))0x88566d79)
+#define layer_format          ((u32 (*)(const u32 *dev))0x8852311d)
+#define layer_dirty           ((void (*)(const u32 *dev, u32 lo, u32 hi))0x8804965d)
+#define k_ticks               ((u32 (*)(void))0x80d1dca1)
 /* timers */
 #define stock_win_timer       ((u32 (*)(u32 win_id, u32 ms, u32 is_period, u32 a, u32 b))0x8853c6a1)
 #define stock_stop_timer      ((u32 (*)(u32 timer_id))0x8853c6df)
@@ -67,6 +78,10 @@ struct mmi_string { const u16 *wstr; u16 len; };
 #define fs_size               ((u32 (*)(u32 h, u32 *size))0x8809e3e5)
 #define fs_read               ((u32 (*)(u32 h, void *buf, u32 n, u32 *got, void *overlapped))0x8809e243)
 #define fs_close              ((u32 (*)(u32 h))0x88a07821)
+#define fs_write              ((u32 (*)(u32 h, const void *buf, u32 n, u32 *done, void *overlapped))0x8809e299)
+#define fs_seek               ((u32 (*)(u32 h, u32 unused, long long off, u32 origin))0x8809e32b)
+#define fs_mkdir              ((u32 (*)(const u16 *path))0x8809d95d)
+#define fs_delete             ((u32 (*)(const u16 *path, void *overlapped))0x8809da3f)
 #define fs_find_first         ((u32 (*)(const u16 *pattern, void *find_data))0x8809e3e9)
 #define fs_find_next          ((u32 (*)(u32 h, void *find_data))0x8809e6e9)
 #define fs_find_close         ((u32 (*)(u32 h))0x8809e727)
@@ -86,7 +101,9 @@ struct mmi_string { const u16 *wstr; u16 len; };
 #define MSG_KEY_END        0xfe00u
 #define MSG_MID_KEY        0xfa1bu
 #define MSG_CANCEL_KEY     0xfa17u
-#define FS_OPEN_READ       0x31u
+#define FS_OPEN_READ       0x31u	/* open existing | read */
+#define FS_CREATE_WRITE    0x22u	/* create always | write */
+#define FS_OPEN_WRITE      0x42u	/* open always | write */
 #define FIND_DATA_SIZE     0x22c
 #define FIND_NAME          0x1c
 #define TEXT_STATE         0x3015u	/* state, dir and style layout copied from the stock caller 0x880ecb7a */
@@ -126,6 +143,7 @@ struct state {
 	u32 app_open;			/* the app window exists */
 	u32 list_closed;		/* the list window closed while the app window was open */
 	u32 want_close, want_paint, in_paint;
+	u32 files[SDK_MAX_FILES];	/* open files of the app (stock handles), 0 = free */
 	u16 names[MAX_APPS][NAME_LEN];
 	struct msg text;		/* error text */
 	u8 fd[FIND_DATA_SIZE];
@@ -240,6 +258,156 @@ static void api_close(void)
 	if (st) st->want_close = 1;
 }
 
+/* ---- v2 ---- */
+
+static u32 api_ticks(void) { return k_ticks(); }
+
+static u32 api_text_width(const u16 *w, u32 len, u32 size)
+{
+	u32 style[16];
+	struct mmi_string s;
+	u32 i;
+	if (!w || !len) return 0;
+	for (i = 0; i < 16; i++) style[i] = 0;
+	style[0] = size < 8 ? 8 : size > 52 ? 52 : size;
+	style[1] = 0xffff;
+	s.wstr = w;
+	s.len = (u16)(len > 1000 ? 1000 : len);
+	return stock_text_width(style, &s, TEXT_STATE) & 0xffff;
+}
+
+static u32 lo_of(const struct sdk_rect *r) { return (u16)r->left | (u32)(u16)r->top << 16; }
+static u32 hi_of(const struct sdk_rect *r) { return (u16)r->right | (u32)(u16)r->bottom << 16; }
+
+/* write the pixels straight into the UI layer's buffer, as the stock fill does (0x88569e84), then mark
+ * the rectangle dirty */
+static void api_blit(int x, int y, int w, int h, const u16 *px, u32 key)
+{
+	struct sdk_rect r, lr;
+	u32 stride = 0, lw = 0, lh = 0, buf = 0, fmt;
+	int i, j, dx, dy;
+	if (!px || w <= 0 || h <= 0 || w > 2048 || h > 2048) return;
+	r.left = (short)x; r.top = (short)y; r.right = (short)(x + w - 1); r.bottom = (short)(y + h - 1);
+	layer_rect(&lr, 0, lcd_dev, lo_of(&r), hi_of(&r));
+	if (!layer_info(lcd_dev, &stride, &lw, &lh, &buf) || !buf || !stride) return;
+	fmt = layer_format(lcd_dev);
+	dx = lr.left - x;
+	dy = lr.top - y;
+	for (j = 0; j < h; j++) {
+		int ly = y + dy + j;
+		const u16 *row = px + j * w;
+		if (ly < 0 || ly >= (int)lh) continue;
+		for (i = 0; i < w; i++) {
+			int lx = x + dx + i;
+			u32 c = row[i];
+			if (lx < 0 || lx >= (int)lw || c == key) continue;
+			if (fmt == 0 || fmt == 9)
+				((u32 *)buf)[ly * stride + lx] = 0xff000000u | (c >> 8 & 0xf8) << 16 | (c >> 3 & 0xfc) << 8 | (c << 3 & 0xf8);
+			else
+				((u16 *)buf)[ly * stride + lx] = (u16)c;
+		}
+	}
+	if (lr.left < 0) lr.left = 0;
+	if (lr.top < 0) lr.top = 0;
+	if (lr.right >= (int)lw) lr.right = (short)(lw - 1);
+	if (lr.bottom >= (int)lh) lr.bottom = (short)(lh - 1);
+	if (lr.left <= lr.right && lr.top <= lr.bottom) layer_dirty(lcd_dev, lo_of(&lr), hi_of(&lr));
+}
+
+/* E:\APPS\<app>\ (+ name): the app's folder, named after its .APP file without the extension */
+static int app_path(struct state *st, const char *name, u16 *out, u32 cap)
+{
+	static const u16 dir[] = u"E:\\APPS\\";
+	const u16 *app = st->names[st->sel];
+	u32 n = 0, i;
+	for (i = 0; dir[i]; i++) out[n++] = dir[i];
+	for (i = 0; app[i] && app[i] != '.' && n < cap - 34; i++) out[n++] = app[i];
+	out[n++] = '\\';
+	if (name) {
+		for (i = 0; name[i]; i++) {
+			char c = name[i];
+			if (i >= 31 || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			                 c == '_' || c == '-' || (c == '.' && i > 0)))
+				return -1;
+			out[n++] = (u8)c;
+		}
+		if (!i) return -1;
+	}
+	out[n] = 0;
+	return 0;
+}
+
+static u32 *file_slot(struct state *st, int h) { return h >= 1 && h <= SDK_MAX_FILES && st->files[h - 1] ? &st->files[h - 1] : 0; }
+
+static int api_file_open(const char *name, u32 mode)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u16 path[96];
+	u32 h, k;
+	if (!st || !st->app || !name || mode < SDK_FILE_READ || mode > SDK_FILE_APPEND) return 0;
+	for (k = 0; k < SDK_MAX_FILES && st->files[k]; k++) ;
+	if (k == SDK_MAX_FILES) return 0;
+	if (mode != SDK_FILE_READ) {
+		app_path(st, 0, path, 96);
+		fs_mkdir(path);			/* fails harmlessly when it exists */
+	}
+	if (app_path(st, name, path, 96)) return 0;
+	h = fs_open(path, mode == SDK_FILE_READ ? FS_OPEN_READ : mode == SDK_FILE_WRITE ? FS_CREATE_WRITE : FS_OPEN_WRITE, 0, 0);
+	if (!h) return 0;
+	if (mode == SDK_FILE_APPEND) fs_seek(h, 0, 0, SDK_SEEK_END);
+	st->files[k] = h;
+	return (int)k + 1;
+}
+
+static int api_file_read(int h, void *buf, u32 n)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u32 *f = st ? file_slot(st, h) : 0, got = 0;
+	if (!f || !buf) return -1;
+	if (fs_read(*f, buf, n, &got, 0)) return got ? (int)got : -1;
+	return (int)got;
+}
+
+static int api_file_write(int h, const void *buf, u32 n)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u32 *f = st ? file_slot(st, h) : 0, done = 0;
+	if (!f || !buf) return -1;
+	if (fs_write(*f, buf, n, &done, 0)) return -1;
+	return (int)done;
+}
+
+static int api_file_seek(int h, s32 off, u32 origin)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u32 *f = st ? file_slot(st, h) : 0;
+	if (!f || origin > SDK_SEEK_END) return -1;
+	return fs_seek(*f, 0, (long long)off, origin) ? -1 : 0;
+}
+
+static s32 api_file_size(int h)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u32 *f = st ? file_slot(st, h) : 0, size = 0;
+	if (!f) return -1;
+	return fs_size(*f, &size) ? -1 : (s32)size;
+}
+
+static void api_file_close(int h)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u32 *f = st ? file_slot(st, h) : 0;
+	if (f) { fs_close(*f); *f = 0; }
+}
+
+static int api_file_delete(const char *name)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u16 path[96];
+	if (!st || !name || app_path(st, name, path, 96)) return -1;
+	return fs_delete(path, 0) ? -1 : 0;
+}
+
 static const struct sdk_api api = {
 	.version = SDK_API_VERSION,
 	.size = sizeof(struct sdk_api),
@@ -254,6 +422,16 @@ static const struct sdk_api api = {
 	.text = api_text,
 	.timer = api_timer,
 	.close = api_close,
+	.ticks = api_ticks,
+	.text_width = api_text_width,
+	.blit = api_blit,
+	.file_open = api_file_open,
+	.file_read = api_file_read,
+	.file_write = api_file_write,
+	.file_seek = api_file_seek,
+	.file_size = api_file_size,
+	.file_close = api_file_close,
+	.file_delete = api_file_delete,
 };
 
 /* ---- the app list ---- */
@@ -360,11 +538,14 @@ static int call_main(struct state *st, u32 win_id, u32 ctrl)
 static void end_app(struct state *st)
 {
 	sdk_handler fn = st->fn;
+	u32 k;
 	timer_off(st);
 	st->timer_ms = 0;
 	st->fn = 0;
 	if (fn) fn(st->ctx, SDK_EV_CLOSE, 0);
 	st->ctx = 0;
+	for (k = 0; k < SDK_MAX_FILES; k++)
+		if (st->files[k]) { fs_close(st->files[k]); st->files[k] = 0; }
 	if (st->app) { k_free(st->app); st->app = 0; }
 }
 

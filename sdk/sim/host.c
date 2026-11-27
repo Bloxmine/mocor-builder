@@ -20,6 +20,17 @@ IMPORT("close") void js_close(void);
 IMPORT("set_title") void js_set_title(const u16 *w, u32 len);
 IMPORT("set_text") void js_set_text(const u16 *w, u32 len);
 IMPORT("alloc_failed") void js_alloc_failed(u32 size);
+/* v2 */
+IMPORT("ticks") u32 js_ticks(void);
+IMPORT("text_width") u32 js_text_width(const u16 *w, u32 len, u32 size);
+IMPORT("blit") void js_blit(int x, int y, int w, int h, const u16 *px, u32 key);
+IMPORT("file_open") int js_file_open(const char *name, u32 mode);
+IMPORT("file_read") int js_file_read(int h, void *buf, u32 n);
+IMPORT("file_write") int js_file_write(int h, const void *buf, u32 n);
+IMPORT("file_seek") int js_file_seek(int h, s32 off, u32 origin);
+IMPORT("file_size") s32 js_file_size(int h);
+IMPORT("file_close") void js_file_close(int h);
+IMPORT("file_delete") int js_file_delete(const char *name);
 
 /* the phone's client rect in portrait (0x885715e0: top = 28, bottom = 320 - 1 - 39) */
 #define CLIENT_L 0
@@ -109,6 +120,16 @@ static void api_text(const struct sdk_rect *r, const u16 *w, u32 len, u16 c, u32
 static int api_timer(u32 ms) { if (!handler) return -1; return js_timer(ms && ms < 20 ? 20 : ms); }
 static void api_close(void) { js_close(); }
 
+static u32 api_text_width(const u16 *w, u32 len, u32 size)
+{
+	if (!w || !len) return 0;
+	return js_text_width(w, len > 1000 ? 1000 : len, size < 8 ? 8 : size > 52 ? 52 : size);
+}
+static void api_blit(int x, int y, int w, int h, const u16 *px, u32 key)
+{
+	if (px && w > 0 && h > 0 && w <= 2048 && h <= 2048) js_blit(x, y, w, h, px, key);
+}
+
 static const struct sdk_api api = {
 	.version = SDK_API_VERSION,
 	.size = sizeof(struct sdk_api),
@@ -123,6 +144,16 @@ static const struct sdk_api api = {
 	.text = api_text,
 	.timer = api_timer,
 	.close = api_close,
+	.ticks = js_ticks,
+	.text_width = api_text_width,
+	.blit = api_blit,
+	.file_open = js_file_open,
+	.file_read = js_file_read,
+	.file_write = js_file_write,
+	.file_seek = js_file_seek,
+	.file_size = js_file_size,
+	.file_close = js_file_close,
+	.file_delete = js_file_delete,
 };
 
 int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);

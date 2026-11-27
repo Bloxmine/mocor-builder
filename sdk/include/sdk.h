@@ -1,4 +1,4 @@
-/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 1.
+/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 2.
  *
  * An app is a position-independent blob of Thumb code with a 32-byte header (an .APP file). The loader
  * (sdk/loader/loader.c, the App manager) reads it from the memory card, checks it, opens a window for it
@@ -13,6 +13,7 @@
  *       closes. The loader then calls the handler with SDK_EV_PAINT (draw now: the client area has been
  *       cleared to black), SDK_EV_KEY, SDK_EV_TIMER and finally SDK_EV_CLOSE (free everything).
  *       Back (the right softkey) always closes the app. text_ctrl_id is 0.
+ *   v2  as v1, plus ticks, text width, pixel blits and files in the app's own folder on the card.
  *
  * Rules for app code:
  *   - compile with -fropi (read-only position independence): code and constant data are addressed
@@ -33,7 +34,9 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define SDK_API_VERSION 1
+#define SDK_API_VERSION 2
+
+typedef int s32;
 
 /* a screen rectangle in pixels, inclusive on all sides (the stock GUI_RECT_T); the screen is 240x320 */
 struct sdk_rect { short left, top, right, bottom; };
@@ -83,7 +86,28 @@ struct sdk_api {
 	void (*text)(const struct sdk_rect *r, const u16 *wstr, u32 len, u16 colour, u32 size);	/* size in px, 8..52 */
 	int (*timer)(u32 ms);				/* SDK_EV_TIMER every ms (>= 20); 0 stops it. Call set_handler first */
 	void (*close)(void);				/* close the app's window, as Back does */
+	/* ---- v2 (api_version >= 2) ---- */
+	u32 (*ticks)(void);				/* milliseconds since the phone started */
+	u32 (*text_width)(const u16 *wstr, u32 len, u32 size);	/* in px, for api->text at that size */
+	/* draw w x h RGB565 pixels (row by row) with the top-left corner at x, y; pixels equal to key are
+	 * skipped (SDK_NO_KEY: none). Only in SDK_EV_PAINT, like fill and text. */
+	void (*blit)(int x, int y, int w, int h, const u16 *pixels, u32 key);
+	/* files in the app's own folder on the card, E:\APPS\<NAME>\ (NAME = the .APP file's name). name is a
+	 * plain file name - letters, digits, '_', '-', '.', at most 31 characters, no folders. At most
+	 * SDK_MAX_FILES open at once; the loader closes any left open when the app ends. */
+	int (*file_open)(const char *name, u32 mode);	/* SDK_FILE_*; a handle > 0, or 0 on failure */
+	int (*file_read)(int h, void *buf, u32 n);	/* bytes read (0 at the end), -1 on error */
+	int (*file_write)(int h, const void *buf, u32 n);	/* bytes written, -1 on error */
+	int (*file_seek)(int h, s32 offset, u32 origin);	/* SDK_SEEK_*; 0 = ok */
+	s32 (*file_size)(int h);			/* -1 on error */
+	void (*file_close)(int h);
+	int (*file_delete)(const char *name);		/* 0 = ok */
 };
+
+#define SDK_NO_KEY 0x10000u
+#define SDK_MAX_FILES 4
+enum { SDK_FILE_READ = 1, SDK_FILE_WRITE = 2 /* create or truncate */, SDK_FILE_APPEND = 3 /* create or extend */ };
+enum { SDK_SEEK_SET = 0, SDK_SEEK_CUR = 1, SDK_SEEK_END = 2 };
 
 /* the entry point every app provides; return 0 on success */
 int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);
@@ -95,7 +119,7 @@ int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);
 struct sdk_app_header {
 	u32 magic;
 	u16 header_size;		/* 32 */
-	u16 api_version;		/* the API the app uses: 0 or 1 (from its app.json) */
+	u16 api_version;		/* the API the app uses: 0, 1 or 2 (from its app.json) */
 	u32 code_size;			/* bytes of code after the header */
 	u32 entry;			/* offset of app_main in the code, Thumb bit set */
 	u32 crc32;			/* of the code (IEEE, as zlib.crc32) */

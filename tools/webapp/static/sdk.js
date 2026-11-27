@@ -24,16 +24,51 @@ function rgb565(c) {
   return `rgb(${(r << 3) | (r >> 2)},${(g << 2) | (g >> 4)},${(b << 3) | (b >> 2)})`;
 }
 
+// The app's folder E:\APPS\<NAME>\ in the browser: files live in localStorage (base64), per app.
+class SimFiles {
+  constructor(app, log) { this.app = app; this.log = log; this.open_ = new Map(); }
+  key(name) { return `sdkfs:${this.app}:${name}`; }
+  valid(name) { return /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,30}$/.test(name); }
+  load(name) { const v = localStorage.getItem(this.key(name)); return v === null ? null : Uint8Array.from(atob(v), c => c.charCodeAt(0)); }
+  save(f) { let s = ""; for (const b of f.data.subarray(0, f.len)) s += String.fromCharCode(b); localStorage.setItem(this.key(f.name), btoa(s)); }
+  open(name, mode) {
+    if (!this.valid(name) || mode < 1 || mode > 3 || this.open_.size >= 4) return 0;
+    let data = this.load(name);
+    if (mode === 1 && !data) return 0;
+    if (mode === 2 || !data) data = new Uint8Array(0);
+    const f = { name, data: new Uint8Array(Math.max(64, data.length * 2)), len: data.length, pos: mode === 3 ? data.length : 0, write: mode !== 1 };
+    f.data.set(data);
+    let h = 1; while (this.open_.has(h)) h++;
+    this.open_.set(h, f);
+    if (f.write) this.save(f);
+    this.log(`file_open("${name}", ${["", "READ", "WRITE", "APPEND"][mode]}) -> ${h}`);
+    return h;
+  }
+  read(h, out) { const f = this.open_.get(h); if (!f) return -1; const n = Math.min(out.length, f.len - f.pos); out.set(f.data.subarray(f.pos, f.pos + n)); f.pos += n; return n; }
+  write(h, src) {
+    const f = this.open_.get(h); if (!f || !f.write) return -1;
+    if (f.pos + src.length > f.data.length) { const d = new Uint8Array((f.pos + src.length) * 2); d.set(f.data.subarray(0, f.len)); f.data = d; }
+    f.data.set(src, f.pos); f.pos += src.length; f.len = Math.max(f.len, f.pos); this.save(f); return src.length;
+  }
+  seek(h, off, origin) { const f = this.open_.get(h); if (!f || origin > 2) return -1; const p = [0, f.pos, f.len][origin] + off; if (p < 0) return -1; f.pos = p; return 0; }
+  size(h) { const f = this.open_.get(h); return f ? f.len : -1; }
+  close(h) { this.open_.delete(h); }
+  closeAll() { this.open_.clear(); }
+  remove(name) { if (!this.valid(name) || this.load(name) === null) return -1; localStorage.removeItem(this.key(name)); return 0; }
+}
+
 class SdkSim {
   constructor(canvas, log) {
     this.cv = canvas; this.g = canvas.getContext("2d"); this.log = log;
     this.timer = null; this.timerMs = 0; this.running = false;
   }
   str(p, n) { return String.fromCharCode(...new Uint16Array(this.mem.buffer, p, n)); }
+  cstr(p) { const b = new Uint8Array(this.mem.buffer, p); let n = 0; while (n < 64 && b[n]) n++; return String.fromCharCode(...b.slice(0, n)); }
 
   async start(app) {
     this.stop(true);
     this.app = app; this.title = app.title; this.text = ""; this.keys = 0;
+    this.files = new SimFiles(app.name.toUpperCase(), this.log);
     this.wantPaint = false; this.wantClose = false; this.inEvent = false;
     const bytes = await fetch(`/sdk-build/${app.name.toUpperCase()}.wasm?${Date.now()}`).then(r => {
       if (!r.ok) throw new Error("not built yet"); return r.arrayBuffer(); });
@@ -51,6 +86,25 @@ class SdkSim {
       set_title(p, n) { S.title = S.str(p, n); },
       set_text(p, n) { S.text = S.str(p, n); },
       alloc_failed(n) { S.log(`alloc(${n}) failed: out of memory`, "bad"); },
+      // v2
+      ticks() { return Math.floor(performance.now()) >>> 0; },
+      text_width(p, n, size) { S.g.font = `${size}px PhoneUI, sans-serif`; return Math.round(S.g.measureText(S.str(p, n)).width); },
+      blit(x, y, w, h, p, key) {
+        const src = new Uint16Array(S.mem.buffer, p, w * h), img = S.g.getImageData(x, y, w, h), d = img.data;
+        for (let i = 0; i < w * h; i++) {
+          const c = src[i];
+          if (c === key) continue;
+          d[i * 4] = ((c >> 11) & 31) << 3; d[i * 4 + 1] = ((c >> 5) & 63) << 2; d[i * 4 + 2] = (c & 31) << 3; d[i * 4 + 3] = 255;
+        }
+        S.g.putImageData(img, x, y);
+      },
+      file_open(p, mode) { return S.files.open(S.cstr(p), mode); },
+      file_read(h, p, n) { return S.files.read(h, new Uint8Array(S.mem.buffer, p, n)); },
+      file_write(h, p, n) { return S.files.write(h, new Uint8Array(S.mem.buffer, p, n)); },
+      file_seek(h, off, origin) { return S.files.seek(h, off, origin); },
+      file_size(h) { return S.files.size(h); },
+      file_close(h) { S.files.close(h); },
+      file_delete(p) { return S.files.remove(S.cstr(p)); },
     } };
     const { instance } = await WebAssembly.instantiate(bytes, imports);
     this.ex = instance.exports; this.mem = instance.exports.memory; this.running = true;
@@ -94,6 +148,7 @@ class SdkSim {
     if (!this.running) return;
     this.stopTimer();
     if (this.app.api >= 1) this.event(SDK_EV.CLOSE, 0);
+    this.files.closeAll();
     this.running = false; this.error = null;
     this.log(`closed (${why})`);
     this.paint();
