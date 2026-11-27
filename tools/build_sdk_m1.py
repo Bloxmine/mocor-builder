@@ -35,7 +35,8 @@ import nand_ecc  # noqa: E402
 
 FT = os.path.join(ROOT, "flashtest")
 SDK = os.environ.get("SDK_M1_DIR") or os.path.join(FT, "sdk")	# override only for offline tests
-SRC = os.path.join(ROOT, "sdk", "m1")
+SRC = os.path.join(ROOT, "sdk", "loader")	# M2: the SDK loader (M1's hello is kept in sdk/m1)
+ENTRY_SYM = "menu_entry"
 RAW, PAGE, PAGES = 2112, 2048, 64
 BLOCK = PAGE * PAGES
 MMI_FIRST = 317				# NAND block of MMI partition offset 0
@@ -60,9 +61,10 @@ def build_app():
     cf = ["-std=c11", "--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os", "-ffreestanding",
           "-fno-builtin", "-nostdlib", "-fno-pic", "-mno-unaligned-access", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory() as td:
-        o, elf, b = (os.path.join(td, x) for x in ("hello.o", "hello.elf", "hello.bin"))
-        subprocess.run(["clang"] + cf + ["-c", os.path.join(SRC, "hello.c"), "-o", o], check=True)
-        subprocess.run(["ld.lld", "-T", os.path.join(SRC, "hello.ld"), "-o", elf, o], check=True)
+        o, elf, b = (os.path.join(td, x) for x in ("loader.o", "loader.elf", "loader.bin"))
+        subprocess.run(["clang"] + cf + ["-I", os.path.join(ROOT, "sdk", "include"),
+                                         "-c", os.path.join(SRC, "loader.c"), "-o", o], check=True)
+        subprocess.run(["ld.lld", "-T", os.path.join(SRC, "loader.ld"), "-o", elf, o], check=True)
         subprocess.run(["llvm-objcopy", "-O", "binary", "-j", ".text", elf, b], check=True)
         syms = {}
         for line in subprocess.run(["llvm-nm", elf], check=True, capture_output=True, text=True).stdout.splitlines():
@@ -71,11 +73,11 @@ def build_app():
                 syms[p[2]] = int(p[0], 16)
         sizes = subprocess.run(["llvm-size", "-A", elf], check=True, capture_output=True, text=True).stdout
         img = open(b, "rb").read()
-    if syms.get("hello_open") != APP_ADDR:
-        raise SystemExit("hello_open is not at %#x" % APP_ADDR)
+    if syms.get(ENTRY_SYM) != APP_ADDR:
+        raise SystemExit("%s is not at %#x" % (ENTRY_SYM, APP_ADDR))
     if any(l.split()[0] == ".data" and int(l.split()[1]) for l in sizes.splitlines() if l.startswith(".data")):
         raise SystemExit("the app has writable data; it must be read-only (it is paged in from flash)")
-    return img, syms["hello_open"] | 1
+    return img, syms[ENTRY_SYM] | 1
 
 
 FF_PAGE = b"\xff" * PAGE

@@ -1275,6 +1275,47 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
   `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.
 
+### App SDK, M2: apps loaded from the memory card (2026-11-27, built, awaiting hardware)
+
+**File API**, found from the one routine that reads `E:\apr.ini` and checked by use across the image:
+
+| Function | Address | Call sites | Notes |
+|---|---|---|---|
+| open(path, mode, 0, 0) → handle | `0x88a078ba` | 94 | 0 = failure. Modes: `0x31` x40 (open existing, read), `0x22`, `0x42`, `0x12`… - low nibble access, high nibble disposition |
+| size(h, &size) | `0x8809e3e4` | 34 | |
+| read(h, buf, n, &got, 0) → 0 = ok | `0x8809e242` | 56 | |
+| close(h) | `0x88a07820` | 149 | |
+| wstrlen(s) | `0x88339204` | 1364 | |
+
+Drives: `E:` is the memory card (`E:\OperaMini\`, `E:\apr.ini`, `e:\puffin_trace.log`), `D:` phone memory.
+
+**The MMI's import table is ARM veneers.** 2003 eight-byte stubs `ldr pc, [pc, #-4]; .word target` from
+`0x880d62f8` to `0x88a0a380` - reached by `blx #imm` from Thumb. (M0 said the MMI has no import table;
+it has one, as code.) Memory: alloc `0x880d7818` → kernel **`0x81098b99`** `(size, 0x44444444, file,
+line)` - the same allocator the kernel's own init uses; free `0x880d76d8` → kernel **`0x81098ecb`** (the
+pair used together in the `apr.ini` routine).
+
+**Cache maintenance.** The MMI has none of its own (its two `ICIALLU` matches are data). The kernel's
+low-level ARM routines, reachable from the MMI (veneer `0x880d6448` → `0x8147c9ac`) and callable
+directly with `blx`: `0x8147c9bc` TLB invalidate all; **`0x8147c9e0` I-cache invalidate all**;
+`0x8147ca04` read SCTLR; **`0x8147ca10` D-cache clean by MVA range (r0 addr, r1 len, 32-byte lines,
+dsb)**; `0x8147ca40` set/way maintenance. They mask IRQ/FIQ with `msr CPSR_c` and use CP15, so MOCOR
+tasks run privileged. The heap's region (`0x81610000`+, attribute `0x0dee`) has XN clear.
+
+**The text control copies its string**: `text_set_string` allocates (`0x81098b99`), clears and copies,
+so an app's strings only need to live for the call and the loader can free the app afterwards.
+
+**Package format v0** (`sdk/include/sdk.h`, `tools/build_app.py`): 32-byte header `"SAPP"`, header size,
+API version, code size, entry (Thumb bit set), CRC-32, then the code. Apps are compiled with `-fropi`
+and **linked twice at different bases; the two images must be byte-identical** (proves position
+independence); writable data is refused. API table v0: `version, size, set_title, set_text, alloc, free`.
+
+**Loader** (`sdk/loader/loader.c`, 1513 bytes, replaces M1's code in block 413 - the menu entry is
+unchanged): opens the Help-style window; on open reads `E:\APPS\HELLO.APP`, checks header and CRC,
+cleans the D-cache over it, invalidates the I-cache, `dsb`/`isb`, calls `app_main(&api, win, ctrl)`,
+frees it. Every failure is written into the window as text. Checked in the disassembly: API table
+contents, the even (ARM) addresses of both cache routines, and the entry call (`buf + 32 + entry`).
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
