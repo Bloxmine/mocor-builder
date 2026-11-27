@@ -1245,6 +1245,10 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   `0xe002` / `0xfa17` (100 bytes). `0x88a0dd94` is not a background painter (it fetches the focused
   window and calls `0x880eb3be(handle, 1)`, an update request), so painting is still open.
   `tools/build_sdk_m1.py --app-only` + `flashtest/stepA3_update_app.sh` rewrite block 413 only.
+- ✅ **M1.1 on hardware (2026-11-27): Back closes the window.** Also learned from M1: the phone never
+  froze. With HELLO open it still slept, woke and showed the lock screen; only our window ignored its
+  keys. So answering "not handled" is harmless for everything except what a window must handle itself
+  (cancel; and painting, still open).
 - **Shell pitfall found while checking addresses:** zsh gives `|` higher precedence than `*`, so
   `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
   `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.
