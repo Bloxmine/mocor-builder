@@ -9,6 +9,9 @@
  *   ... in SDK_EV_TIMER:
  *   int r = sdk_dns_poll(api, &d);              1: d.ip is the address, 0: still waiting, < 0: failed
  *
+ * sdk_dns_start returns 0, or the failing call's result: sock_open's (-1..-4) or sendto's (-5 and below;
+ * a short send gives -1000).
+ *
  * Queries go to public resolvers (8.8.8.8, then 1.1.1.1 on a retry), every 1.5 s, four tries. A name that
  * is already a dotted IPv4 address is answered straight away. Uses one socket while it runs.
  */
@@ -72,7 +75,8 @@ __attribute__((noinline)) static int sdk_dns__send(const struct sdk_api *api, st
 	q[n++] = 0; q[n++] = 1;			/* type A */
 	q[n++] = 0; q[n++] = 1;			/* class IN */
 	d->sent_at = api->ticks();
-	return api->sock_sendto(d->sock, q, n, (d->tries & 1) ? SDK_IP(1, 1, 1, 1) : SDK_IP(8, 8, 8, 8), 53) == (int)n ? 0 : -1;
+	i = (u32)api->sock_sendto(d->sock, q, n, (d->tries & 1) ? SDK_IP(1, 1, 1, 1) : SDK_IP(8, 8, 8, 8), 53);
+	return (int)i == (int)n ? 0 : (int)i < 0 ? (int)i : -1000;
 }
 
 static inline int sdk_dns_start(const struct sdk_api *api, struct sdk_dns *d, const char *name)
@@ -87,8 +91,8 @@ static inline int sdk_dns_start(const struct sdk_api *api, struct sdk_dns *d, co
 	if (sdk_parse_ip(d->name, &d->ip)) { d->done = 1; return 0; }
 	d->id = (u16)(api->ticks() * 2654435761u >> 16);
 	d->sock = api->sock_open(SDK_SOCK_UDP);
-	if (d->sock <= 0) { d->sock = 0; return -1; }
-	if (sdk_dns__send(api, d)) { api->sock_close(d->sock); d->sock = 0; return -1; }
+	if (d->sock <= 0) { int e = d->sock ? d->sock : -1; d->sock = 0; return e; }
+	if ((i = (u32)sdk_dns__send(api, d)) != 0) { api->sock_close(d->sock); d->sock = 0; return (int)i; }
 	return 0;
 }
 
@@ -120,7 +124,8 @@ static inline int sdk_dns_poll(const struct sdk_api *api, struct sdk_dns *d)
 	if (r == SDK_EAGAIN) {
 		if (api->ticks() - d->sent_at < SDK_DNS_TRY_MS) return 0;
 		if (++d->tries >= SDK_DNS_TRIES) { sdk_dns_cancel(api, d); return -2; }	/* timed out */
-		return sdk_dns__send(api, d) ? (sdk_dns_cancel(api, d), -1) : 0;
+		if ((r = sdk_dns__send(api, d)) != 0) { sdk_dns_cancel(api, d); return r; }
+		return 0;
 	}
 	if (r < 12) return r < 0 ? (sdk_dns_cancel(api, d), r) : 0;
 	n = (u32)r;

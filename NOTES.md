@@ -1630,6 +1630,14 @@ struct (every offset above, callback `pdp_cb`).
 chains and name compression. The query builder is `noinline` so its buffer doesn't add to the poll's on
 the UI task's stack.
 
+**v0.6 on hardware (2026-11-27):** "net_start 0", **"data on"** within 0.1 s (the PDP activation from our
+code works; the 4G icon showed data), then "dns query sent -1 / dns start failed -1". Cause: **sci_sock
+descriptors are pointers** (`0x81xxxxxx`, negative as s32 - the stack traces print `so 0x%x`, Puffin only
+tests for -1), and the loader took any negative value for a free slot, so every call after `sock_open`
+said "no such socket". **v0.6.1:** only -1 means free; `sock_open` returns -2 (data not up), -3 (all in
+use), -4 (the stack refused); `sdk_dns_start` passes the failing call's code through. (Puffin's netId:
+confirmed as the callback's +4, `0x889bc3ee`.)
+
 `sdk/apps/nettest` (API v3): centre key → data on → look up example.com → TCP connect to port 80 → HTTP/1.0
 GET → the first 700 bytes of the reply on screen, every step logged with its time and raw result.
 Checked headless (Node, mock network: query bytes, a CNAME + A answer with compression, connect

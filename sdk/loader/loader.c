@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.6 (milestone M3, API v3): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.6.1 (milestone M3, API v3): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -101,6 +101,7 @@ struct mmi_string { const u16 *wstr; u16 len; };
 #define E_INPROGRESS          36
 #define E_ALREADY             37
 #define E_ISCONN              56
+#define SOCK_FREE             (-1)
 /* timers */
 #define stock_win_timer       ((u32 (*)(u32 win_id, u32 ms, u32 is_period, u32 a, u32 b))0x8853c6a1)
 #define stock_stop_timer      ((u32 (*)(u32 timer_id))0x8853c6df)
@@ -176,7 +177,8 @@ struct state {
 	u32 want_close, want_paint, in_paint;
 	u32 files[SDK_MAX_FILES];	/* open files of the app (stock handles), 0 = free */
 	u32 net, net_id;		/* SDK_NET_*, the netId from the PDP manager */
-	s32 socks[SDK_MAX_SOCKS];	/* sci_sock descriptors, -1 = free */
+	s32 socks[SDK_MAX_SOCKS];	/* sci_sock descriptors, SOCK_FREE = free. Descriptors are pointers
+					 * (0x81xxxxxx: negative as s32) - only -1 means "none" */
 	u8 sock_addr[SDK_MAX_SOCKS][16];	/* where each TCP socket connects (for sock_status) */
 	u16 names[MAX_APPS][NAME_LEN];
 	struct msg text;		/* error text */
@@ -500,7 +502,7 @@ static void socks_close_all(struct state *st)
 {
 	u32 k;
 	for (k = 0; k < SDK_MAX_SOCKS; k++)
-		if (st->socks[k] >= 0) { so_close(st->socks[k]); st->socks[k] = -1; }
+		if (st->socks[k] != SOCK_FREE) { so_close(st->socks[k]); st->socks[k] = SOCK_FREE; }
 }
 
 static void net_down(struct state *st)
@@ -518,7 +520,7 @@ static void api_net_stop(void)
 	if (st) net_down(st);
 }
 
-static s32 *sock_of(struct state *st, int h) { return h >= 1 && h <= SDK_MAX_SOCKS && st->socks[h - 1] >= 0 ? &st->socks[h - 1] : 0; }
+static s32 *sock_of(struct state *st, int h) { return h >= 1 && h <= SDK_MAX_SOCKS && st->socks[h - 1] != SOCK_FREE ? &st->socks[h - 1] : 0; }
 
 /* the stock errno, negated; would-block and in-progress both become SDK_EAGAIN */
 static int sock_err(s32 so)
@@ -542,11 +544,12 @@ static int api_sock_open(u32 type)
 	struct state *st = state_of(APP_WIN_ID);
 	s32 so;
 	u32 k;
-	if (!st || st->net != SDK_NET_UP || (type != SDK_SOCK_TCP && type != SDK_SOCK_UDP)) return -1;
-	for (k = 0; k < SDK_MAX_SOCKS && st->socks[k] >= 0; k++) ;
-	if (k == SDK_MAX_SOCKS) return -1;
+	if (!st || (type != SDK_SOCK_TCP && type != SDK_SOCK_UDP)) return -1;
+	if (st->net != SDK_NET_UP) return -2;
+	for (k = 0; k < SDK_MAX_SOCKS && st->socks[k] != SOCK_FREE; k++) ;
+	if (k == SDK_MAX_SOCKS) return -3;
 	so = so_socket(AF_INET, type, 0, st->net_id);
-	if (so == -1) return -1;
+	if (so == SOCK_FREE) return -4;
 	so_setopt(so, SO_NBIO, 0);		/* never block the UI task */
 	st->socks[k] = so;
 	return (int)k + 1;
@@ -629,7 +632,7 @@ static void api_sock_close(int h)
 {
 	struct state *st = state_of(APP_WIN_ID);
 	s32 *so = st ? sock_of(st, h) : 0;
-	if (so) { so_close(*so); *so = -1; }
+	if (so) { so_close(*so); *so = SOCK_FREE; }
 }
 
 static const struct sdk_api api = {
@@ -857,7 +860,7 @@ static u32 list_msg(u32 win_id, u32 msg_id, void *param)
 			st->fn = 0;
 			st->want_close = st->want_paint = st->in_paint = 0;
 			st->net = SDK_NET_OFF;
-			for (k = 0; k < SDK_MAX_SOCKS; k++) st->socks[k] = -1;
+			for (k = 0; k < SDK_MAX_SOCKS; k++) st->socks[k] = SOCK_FREE;
 			st->app_open = 1;
 			if (load_app(st, st->names[i]) == 0 && st->app_api >= 1)
 				MMK_CreateWin(canvas_window, st);
@@ -1009,7 +1012,7 @@ void menu_entry(void)
 		for (i = 0; i < sizeof(*st); i++) p[i] = 0;
 		st->magic = STATE_MAGIC;
 		st->self = st;
-		for (i = 0; i < SDK_MAX_SOCKS; i++) st->socks[i] = -1;
+		for (i = 0; i < SDK_MAX_SOCKS; i++) st->socks[i] = SOCK_FREE;
 	}
 	MMK_CreateWin(list_window, st);
 }

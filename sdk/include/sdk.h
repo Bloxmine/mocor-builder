@@ -125,7 +125,7 @@ struct sdk_api {
 	int (*net_start)(void);				/* 0: starting (SDK_EV_NET follows) or already up */
 	int (*net_state)(void);				/* SDK_NET_* */
 	void (*net_stop)(void);
-	int (*sock_open)(u32 type);			/* SDK_SOCK_TCP / SDK_SOCK_UDP -> handle > 0, or < 0 */
+	int (*sock_open)(u32 type);			/* SDK_SOCK_TCP / _UDP -> handle > 0; -2 data not up, -3 all in use, -4 refused */
 	int (*sock_connect)(int s, u32 ip, u32 port);	/* TCP: starts connecting; 0 or < 0 */
 	int (*sock_status)(int s);			/* TCP: 1 connected, 0 still connecting, < 0 failed */
 	int (*sock_send)(int s, const void *buf, u32 n);	/* bytes queued, SDK_EAGAIN, or < 0 */
