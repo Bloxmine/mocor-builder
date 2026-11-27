@@ -973,6 +973,48 @@ could see. What stands is narrower: bits `0x40` / `0x80` are not audio. Also exp
 `0x200` is set by recovery's own backlight init (fpdoom's, `adi_or(0x40608c08, 0x200)` in
 `recovery/hw.c`), so it belongs to the backlight path.
 
+### The analog power-up, resolved (2026-11-27, `research/codecpath.py`)
+
+`analog_power(on)` (`0x80a32134`) is `0x80a36bfa(on)` (AP block) + `0x80a34472(on)`; its other two calls
+(`0x80a31f4c`, `0x80a31a2e`) are empty stubs (`bx lr`). `0x80a34472` names itself in its log string:
+**`__sprd_codec2720_ap_en`**. `0x80a36bfa(1)` sets up the AP block and ends in `0x80a36b62`
+(`+0x10 = 0x100, +0x14 = 0x8`) - the values the Audio gate probe read on hardware.
+
+`codecpath.py` follows one concrete path: branches are taken only when their inputs are known, and the
+walk stops (saying so) when they aren't. Read-change-writes are simulated from the **cold state measured
+on hardware**. For `__sprd_codec2720_ap_en(1)` it resolves every branch:
+
+```
+0x40608718 |= 0x4000, |= 0x1000, pulse 0x400, |= 0x200, |= 0x100
+0x4060873c |= 0x40, pulse 0x20, pulse 0x1
+0x4060877c  = 0xd
+0x40608838 |= 0x10, |= 0x2, |= 0x1
+0x40608700 |= 0x1000, |= 0x800, |= 0x400, &= ~0x4
+0x40608720  = 0x3000
+0x40608700 |= 0x2000
+```
+
+| Register | Result | (cold) |
+|---|---|---|
+| `0x40608700` | `0x3c00` | `0` |
+| `0x40608718` | `0x5300` | `0` |
+| `0x40608720` | `0x3000` | `0` |
+| `0x4060873c` | `0x0040` | `0` |
+| `0x4060877c` | `0x000d` | `0` |
+| `0x40608838` | `0x0013` | `0` |
+
+- **Path condition:** one branch depends on the global `0x8177b868`. It is written only by the headset
+  module (`0x80adf2a4`, string `"headset: retry time is %d adc_mic_average=..."`), which stores its `on`
+  there: it means "headset path active". It is 0 with nothing in the jack - the speaker case - which is
+  the variant the walker took (its RW initial value is also 0).
+- **Caveat:** the results assume the codec banks really hold 0 before power-up. The cold dump read 0
+  with the codec power bit off; the Codec power probe settles whether that is the true reset value.
+
+**Complete power-up so far:** `PWR_S` steps 0-2 (`0x40608c08 |= 0x10`; reset pulses; AON gate +
+`0x40000014 |= 0x8`; `fs_setting`) then this. Still missing for sound: the step-up into the playback
+states (`DA_CLK_S` … `LOUT_HP_S`: DAC clock, DAC, mixer, anti-pop, line-out/speaker enable) and where
+the samples go.
+
 ### Next steps
 
 1. **Read, don't write: confirm the enable gate.** ⏳ Implemented in mocor recovery v0.4.1: Phone info
@@ -1016,9 +1058,9 @@ could see. What stands is narrower: bits `0x40` / `0x80` are not audio. Also exp
      the driver programs.
    - Not shown: the block was deliberately never read with the gate *off* (stall risk), so this proves it
      works with the gate on, not that the gate is strictly required for reads.
-3. ✅ State machine, handler table and `PWR_S` power-up mapped (above). ⏳ Next: expand
-   `analog_power(1)` and the step-up transitions (`0x80a354b6`, `0x80a355e0`) by hand, then the
-   `LOUT_HP_S` output enables.
+3. ✅ State machine, handler table and `PWR_S` power-up mapped (above). ✅ `analog_power(1)` resolved
+   (see "The analog power-up, resolved"). ⏳ Next: the step-up transitions (`0x80a354b6`, `0x80a355e0`)
+   and the playback states' writes (`DA_CLK_S` … `LOUT_HP_S`) with `codecpath.py`.
    ⏳ mocor recovery v0.5.1 adds **Advanced › Analog codec dump** (read only): `0x40608700`-`77c`,
    `0x40608800`-`83c`, `0x40608c00`-`c14`, 16-bit, through a new bounded `adi_read_to()` (the existing
    `adi_read()` waits forever). Gives the cold, codec-off state to compare against the sequence.

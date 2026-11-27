@@ -118,7 +118,7 @@ The write loader only accepts the resource and app partitions, plus append-only 
 | `tools/` | Container parser and rebuilder (`sres_pack.py`), image codecs (`sprd_abm.py`, `sprd_bmp.py`, `sjpg.py`), font converter (`sfon.py`, `ttf2sfon.py`), NAND ECC (`nand_ecc.py`), NV and menu (`nv_menu.py`), S40 import (`nth_import.py`), extractor, Theme Studio (`webapp/`) |
 | `loader/t117_fdl/` | The custom FDL1, based on ilyakurdyukov's T117 loader and PR #46 (raw SPI-NAND reading). Adds raw read with on-die ECC off, guarded erase/program following the stock driver, append-only NV writes and diagnostics. |
 | `flashtest/` | Step-by-step read, write and restore scripts with read-back verification |
-| `research/` | Scripts behind some findings (BCH, VSM ext checks, `litpool.py`: literal-pool resolver for locating drivers in the kernel image; `codecmap.py`: analog-die accessor stubs; `scatter.py`: kernel region table + RW decompression; `regulators.py`: PMIC regulator table; `codec_ap.py`: SC2720 codec AP-side registers; `codecseq.py` / `codecstates.py`: codec register writes per call site and per state) |
+| `research/` | Scripts behind some findings (BCH, VSM ext checks, `litpool.py`: literal-pool resolver for locating drivers in the kernel image; `codecmap.py`: analog-die accessor stubs; `scatter.py`: kernel region table + RW decompression; `regulators.py`: PMIC regulator table; `codec_ap.py`: SC2720 codec AP-side registers; `codecseq.py` / `codecstates.py`: codec register writes per call site and per state; `codecpath.py`: one concrete path with branches resolved and register state simulated from the measured cold dump) |
 | `NOTES.md` | The research log: every format and finding, with addresses |
 
 ## Safety
