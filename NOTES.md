@@ -1650,6 +1650,50 @@ Checked headless (Node, mock network: query bytes, a CNAME + A answer with compr
 pending then done, a two-part reply then close). The simulator has no network (a browser has no raw
 sockets): `net_start` reports `SDK_NET_FAILED`.
 
+### App SDK, M3 step 6: API v4 - TLS through the firmware's mbedtls (2026-11-27, built, awaiting hardware)
+
+The MMI links **mbedtls 2.24** (`Third-party/mbedtls/V224/src/ssl_tls.c`, `ssl_msg.c`, `ssl_cli.c`) with its
+debug messages compiled in (`=> handshake`, `=> read`, `=> write`, `=> free`...), and also a second TLS
+library, MatrixSSL (`DAPS/source/matrix_ssl`). No PEM markers as standalone strings: the build likely
+can't parse PEM. Puffin's TLS client (`0x889b9f44`-`0x889ba920`, through its own platform table at
+`0x88547f76`) gives the whole sequence and the context sizes:
+
+| mbedtls call | Address | Evidence |
+|---|---|---|
+| `ssl_init(ssl)` / `ssl_setup(ssl, conf)` / `ssl_free(ssl)` | `0x882d83dc` / `0x882d83e4` / `0x882d97ba` | Puffin; `ssl_free` holds "=> free" |
+| `ssl_handshake(ssl)` | `0x882d8fd4` | "=> handshake"; Puffin logs "mbedtls_ssl_handshake ret" after it |
+| `ssl_read(ssl, buf, len)` / `ssl_write` | `0x884f58c2` / `0x884f5eb8` | "=> read" / "=> write" |
+| `ssl_set_hostname(ssl, name)` | `0x882d88c0` | SNI |
+| `ssl_set_bio(ssl, p, send, recv, recv_timeout)` | `0x882d86ae` | |
+| `ssl_config_init / defaults(conf, 0, 0, 0) / free` | `0x882d989a` / `0x882d98a0` / `0x882d99a8` | client, stream, default preset |
+| `ssl_conf_authmode(conf, mode)` | `0x882d868e` | Puffin: 1 (optional) or 0 (none), never required |
+| `ssl_conf_rng(conf, f, p)` / `ssl_conf_ca_chain(conf, ca, crl)` / `ssl_conf_dbg` | `0x882d86a2` / `0x882d875a` / `0x882d86a8` | only Puffin calls `conf_ca_chain` |
+| `entropy_init / free / add_source(ctx, f, p, threshold, strong)` / `entropy_func` | `0x882d59ae` / `0x882d59e6` / `0x882d5950` / `0x882d5b74` | |
+| `ctr_drbg_init / free / seed(ctx, f_entropy, p, custom, len)` / `ctr_drbg_random` | `0x88090414` / `0x88090434` / `0x88090746` / `0x88090898` | `ctr_drbg_init` zeroes exactly 0x144 bytes |
+| context sizes | ssl 0x118, config 0xbc, ctr_drbg 0x144, entropy 0x278 | Puffin's allocations (`movw r9/r10/r11` at `0x889b9f44`) |
+| BIO results | want read -0x6900, want write -0x6880, other -0x6c00 | Puffin's callbacks `0x889b9df8` / `0x889b9e3e` |
+
+**Puffin's entropy is weak:** its source (`0x889b9eb8`) seeds the C library's `rand()` from the ms tick and
+returns `rand()` bytes. The loader has its own source instead: for each byte, how many loop turns fit
+before the ms counter moves (interrupt / cache / bus jitter), mixed with the generic timer `CNTPCT` (read
+with `mrrc p15, 0, c14`; if it runs). Better, still not a hardware RNG - a TRNG is worth looking for.
+
+**Certificates are not checked yet.** Mapping x509 parsing is a job of its own (error constants
+`-0x2800`/`-0x2880` sit at `0x884f0cf4`/`0x884f1128` and `0x889be9xx`-`0x889c03xx`; embedded root certificates
+as PEM text exist, e.g. `0x8822c8c3`). Next: either a CA bundle on the card or certificate pinning
+(`mbedtls_ssl_get_peer_cert` + SHA-256), which suits a messenger with its own server.
+
+**App manager v0.7** (10344 bytes): API v4 = v3 + `tls_open(sock, host, SDK_TLS_NO_VERIFY)` (ssl + config
+per connection, rounded-up allocations; one entropy + CTR-DRBG per app run, personalised "nokia235 sdk
+tls"), `tls_handshake` (1 / 0 / error), `tls_send`, `tls_recv` (close-notify → 0), `tls_close`; at most
+2 connections. The BIO callbacks are the loader's (send/recv on our non-blocking sockets, would-block →
+want read/write). Closing a socket frees the TLS over it; ending the app frees everything. Checked in
+the disassembly: `entropy_add_source(ctx, source, st, 32, [sp] = 1)`, `ctr_drbg_seed(drbg, entropy_func,
+entropy, "nokia235 sdk tls", 16)`, the `mrrc` CNTPCT read.
+
+`sdk/apps/nettest` (now API v4) runs the plain HTTP fetch and then the same over TLS on port 443, logging
+the handshake time. Checked headless (Node, mock network and TLS).
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).

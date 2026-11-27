@@ -14,12 +14,12 @@ header records the code size, the entry point (app_main, placed first) and a CRC
 
 An optional app.json next to the sources describes the app: {"api": 1} selects the API version (0 = text
 window, the default; 1 = canvas window with events; 2 = v1 + ticks, text width, blit, files; 3 = v2 +
-network - see sdk/include/sdk.h).
+network; 4 = v3 + TLS - see sdk/include/sdk.h).
 """
 import json, os, struct, subprocess, sys, tempfile, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAGIC, HDR, MAX_API = 0x50504153, 32, 3
+MAGIC, HDR, MAX_API = 0x50504153, 32, 4
 CFLAGS = ["-std=c11", "--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os",
           "-ffreestanding", "-fno-builtin", "-nostdlib", "-fropi", "-mno-unaligned-access", "-ffunction-sections",
           "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "sdk", "include")]

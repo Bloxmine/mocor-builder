@@ -1,7 +1,8 @@
-/* Network test (API v3): checks every step of the network path on the phone and shows what happened.
+/* Network test (API v4): checks every step of the network path on the phone and shows what happened.
  *   centre key   start (again)
  * Steps: mobile data on (api->net_start, SDK_EV_NET) -> look up example.com (sdk_dns.h, UDP to 8.8.8.8 /
- * 1.1.1.1) -> TCP connect to port 80 -> send an HTTP/1.0 GET -> show the first bytes of the reply.
+ * 1.1.1.1) -> TCP connect to port 80 -> send an HTTP/1.0 GET -> read the reply; then the same over TLS:
+ * TCP to port 443 -> TLS handshake (api->tls_*) -> GET -> show the first bytes of the HTTPS reply.
  * Every step is logged with its time and the raw result, so a failure says where and why. */
 #include "sdk.h"
 #include "sdk_text.h"
@@ -13,15 +14,15 @@
 #define REPLY_MAX 700
 #define STEP_TIMEOUT 30000u
 
-enum { IDLE, WAIT_NET, DNS, CONNECTING, RECEIVING, DONE, FAILED };
+enum { IDLE, WAIT_NET, DNS, CONNECTING, HANDSHAKE, SENDING, RECEIVING, DONE, FAILED };
 
 struct t {
 	const struct sdk_api *api;
 	int step;
 	u32 t0, step_at;
 	struct sdk_dns dns;
-	int sock;
-	u32 ip;
+	int sock, tls, secure;
+	u32 ip, hs_at;
 	u32 got;
 	char reply[REPLY_MAX + 1];
 	char buf[256];			/* receive buffer (in the heap: apps run on the UI task's stack) */
@@ -80,6 +81,7 @@ static void ip_line(struct t *t, u32 ip)
 static void fail(struct t *t, const char *what, int v)
 {
 	LOGV(t, what, v);
+	if (t->tls > 0) { t->api->tls_close(t->tls); t->tls = 0; }
 	if (t->sock > 0) { t->api->sock_close(t->sock); t->sock = 0; }
 	sdk_dns_cancel(t->api, &t->dns);
 	t->step = FAILED;
@@ -94,6 +96,8 @@ __attribute__((noinline)) static void start(struct t *t)
 	t->got = 0;
 	t->reply[0] = 0;
 	t->sock = 0;
+	t->tls = 0;
+	t->secure = 0;
 	t->t0 = t->api->ticks();
 	r = t->api->net_start();
 	LOGV(t, "net_start", r);
@@ -127,6 +131,18 @@ __attribute__((noinline)) static void net_event(struct t *t, u32 state)
 	}
 }
 
+static void connect_to(struct t *t, u32 port)
+{
+	int r;
+	t->sock = t->api->sock_open(SDK_SOCK_TCP);
+	LOGV(t, "tcp socket", t->sock);
+	if (t->sock <= 0) { fail(t, "no socket", t->sock); return; }
+	r = t->api->sock_connect(t->sock, t->ip, port);
+	LOGV(t, "connect, port", (int)port);
+	if (r < 0) { fail(t, "connect failed", r); return; }
+	go(t, CONNECTING);
+}
+
 __attribute__((noinline)) static void step(struct t *t)
 {
 	const struct sdk_api *api = t->api;
@@ -142,37 +158,51 @@ __attribute__((noinline)) static void step(struct t *t)
 		if (r < 0) { fail(t, "dns failed", r); return; }
 		t->ip = t->dns.ip;
 		ip_line(t, t->ip);
-		t->sock = api->sock_open(SDK_SOCK_TCP);
-		LOGV(t, "tcp socket", t->sock);
-		if (t->sock <= 0) { fail(t, "no socket", t->sock); return; }
-		r = api->sock_connect(t->sock, t->ip, 80);
-		LOGV(t, "connect", r);
-		if (r < 0) { fail(t, "connect failed", r); return; }
-		go(t, CONNECTING);
+		connect_to(t, 80);
 		return;
 	case CONNECTING:
 		r = api->sock_status(t->sock);
 		if (r == 0) return;
 		if (r < 0) { fail(t, "connect failed", r); return; }
-		{
-			static const char req[] = "GET / HTTP/1.0\r\nHost: " HOST "\r\nUser-Agent: nokia235-sdk\r\n\r\n";
-			r = api->sock_send(t->sock, req, sizeof(req) - 1);
-			LOGV(t, "connected, sent", r);
-			if (r != (int)sizeof(req) - 1) { fail(t, "send failed", r); return; }
-		}
+		if (!t->secure) { LOG(t, "connected"); go(t, SENDING); return; }
+		t->tls = api->tls_open(t->sock, HOST, SDK_TLS_NO_VERIFY);
+		LOGV(t, "connected, tls_open", t->tls);
+		if (t->tls <= 0) { fail(t, "tls_open failed", t->tls); return; }
+		t->hs_at = api->ticks();
+		go(t, HANDSHAKE);
+		return;
+	case HANDSHAKE:
+		r = api->tls_handshake(t->tls);
+		if (r == 0) return;
+		if (r < 0) { fail(t, "tls handshake failed", r); return; }
+		LOGV(t, "tls handshake ok, ms", (int)(api->ticks() - t->hs_at));
+		go(t, SENDING);
+		return;
+	case SENDING: {
+		static const char req[] = "GET / HTTP/1.0\r\nHost: " HOST "\r\nUser-Agent: nokia235-sdk\r\n\r\n";
+		r = t->secure ? api->tls_send(t->tls, req, sizeof(req) - 1) : api->sock_send(t->sock, req, sizeof(req) - 1);
+		if (r == SDK_EAGAIN) return;
+		LOGV(t, "sent", r);
+		if (r != (int)sizeof(req) - 1) { fail(t, "send failed", r); return; }
 		go(t, RECEIVING);
 		return;
+	}
 	case RECEIVING: {
 		char *buf = t->buf;
 		int i;
-		r = api->sock_recv(t->sock, buf, sizeof(t->buf));
+		r = t->secure ? api->tls_recv(t->tls, buf, sizeof(t->buf)) : api->sock_recv(t->sock, buf, sizeof(t->buf));
 		if (r == SDK_EAGAIN) return;
 		if (r < 0) { fail(t, "recv failed", r); return; }
 		if (r == 0) {
 			LOGV(t, "closed, bytes", (int)t->got);
+			if (t->tls > 0) { api->tls_close(t->tls); t->tls = 0; }
 			api->sock_close(t->sock);
 			t->sock = 0;
-			t->step = DONE;
+			if (t->secure) { t->step = DONE; return; }
+			t->secure = 1;			/* now the same over TLS */
+			t->got = 0;
+			LOG(t, "-- https --");
+			connect_to(t, 443);
 			return;
 		}
 		if (t->got == 0) LOG(t, "first data");
@@ -254,7 +284,7 @@ static int handler(void *ctx, u32 ev, u32 arg)
 		}
 		return 0;
 	case SDK_EV_CLOSE:
-		sdk_dns_cancel(t->api, &t->dns);
+		sdk_dns_cancel(t->api, &t->dns);		/* sockets and TLS are closed by the loader */
 		t->api->free(t);
 		return 1;
 	}
@@ -266,7 +296,7 @@ int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id)
 	struct t *t;
 	u32 i;
 	(void)win_id; (void)text_ctrl_id;
-	if (api->version < 3) return 1;
+	if (api->version < 4) return 1;
 	t = api->alloc(sizeof(*t));
 	if (!t) return 2;
 	for (i = 0; i < sizeof(*t); i++) ((u8 *)t)[i] = 0;

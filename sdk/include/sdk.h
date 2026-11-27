@@ -1,4 +1,4 @@
-/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 3.
+/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 4.
  *
  * An app is a position-independent blob of Thumb code with a 32-byte header (an .APP file). The loader
  * (sdk/loader/loader.c, the App manager) reads it from the memory card, checks it, opens a window for it
@@ -17,6 +17,7 @@
  *   v2  as v1, plus ticks, text width, pixel blits and files in the app's own folder on the card.
  *   v3  as v2, plus the network: mobile data on/off and non-blocking TCP/UDP sockets (see below and
  *       sdk_dns.h for name lookups).
+ *   v4  as v3, plus TLS (HTTPS etc.) over a connected TCP socket, through the phone's own mbedtls 2.24.
  *
  * Rules for app code:
  *   - compile with -fropi (read-only position independence): code and constant data are addressed
@@ -37,7 +38,7 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define SDK_API_VERSION 3
+#define SDK_API_VERSION 4
 
 typedef int s32;
 
@@ -133,7 +134,21 @@ struct sdk_api {
 	int (*sock_sendto)(int s, const void *buf, u32 n, u32 ip, u32 port);	/* UDP */
 	int (*sock_recvfrom)(int s, void *buf, u32 n, u32 *ip, u32 *port);	/* UDP; ip/port may be 0 */
 	void (*sock_close)(int s);
+	/* ---- v4 (api_version >= 4): TLS over a connected TCP socket ----
+	 * The server's certificate is NOT checked yet (SDK_TLS_NO_VERIFY is the only mode): the connection is
+	 * encrypted, but someone in the middle could pretend to be the server. host is sent as SNI (needed by
+	 * most HTTPS servers). Like sockets, nothing blocks: SDK_EAGAIN means "call again from the timer".
+	 * At most SDK_MAX_TLS at once; each needs about 40 KB of heap while open. Errors < 0 other than
+	 * SDK_EAGAIN are mbedtls error codes. Closing the socket or ending the app closes its TLS too. */
+	int (*tls_open)(int sock, const char *host, u32 flags);	/* handle > 0, or < 0 */
+	int (*tls_handshake)(int t);			/* 1 done, 0 in progress, < 0 failed */
+	int (*tls_send)(int t, const void *buf, u32 n);	/* bytes, SDK_EAGAIN, < 0 */
+	int (*tls_recv)(int t, void *buf, u32 n);	/* bytes, 0 = closed, SDK_EAGAIN, < 0 */
+	void (*tls_close)(int t);
 };
+
+#define SDK_TLS_NO_VERIFY 0u
+#define SDK_MAX_TLS 2
 
 enum { SDK_NET_OFF = 0, SDK_NET_STARTING = 1, SDK_NET_UP = 2, SDK_NET_FAILED = 3 };
 enum { SDK_SOCK_TCP = 1, SDK_SOCK_UDP = 2 };
@@ -156,7 +171,7 @@ int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);
 struct sdk_app_header {
 	u32 magic;
 	u16 header_size;		/* 32 */
-	u16 api_version;		/* the API the app uses: 0-3 (from its app.json) */
+	u16 api_version;		/* the API the app uses: 0-4 (from its app.json) */
 	u32 code_size;			/* bytes of code after the header */
 	u32 entry;			/* offset of app_main in the code, Thumb bit set */
 	u32 crc32;			/* of the code (IEEE, as zlib.crc32) */

@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.6.1 (milestone M3, API v3): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.7 (milestone M3, API v4): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -43,6 +43,13 @@
  *     sci_sock: socket(fam, type, 0, netid) 0x88097972  setsockopt(so, opt, arg) 0x88097a28
  *       connect(so, addr, len) 0x880979fe  send 0x88097a82  recv 0x88097a62  sendto 0x88097a86
  *       recvfrom 0x88097a6e  errno(so) 0x88097a9e  close(so) 0x88097a9a   SO_NBIO = 0x1014
+ *   mbedtls 2.24 (NOTES.md "TLS"; sequence and context sizes from Puffin's setup at 0x889b9f44):
+ *     ssl_init 0x882d83dc  ssl_setup 0x882d83e4  ssl_free 0x882d97ba  set_hostname 0x882d88c0
+ *     set_bio 0x882d86ae  handshake 0x882d8fd4  read 0x884f58c2  write 0x884f5eb8
+ *     config_init 0x882d989a  config_defaults 0x882d98a0  config_free 0x882d99a8  conf_authmode 0x882d868e
+ *     conf_rng 0x882d86a2  entropy_init 0x882d59ae  entropy_free 0x882d59e6  entropy_add_source 0x882d5950
+ *     entropy_func 0x882d5b74  ctr_drbg_init 0x88090414  ctr_drbg_free 0x88090434  ctr_drbg_seed 0x88090746
+ *     ctr_drbg_random 0x88090898   sizes: ssl 0x118, config 0xbc, ctr_drbg 0x144, entropy 0x278
  *   open(path, mode, 0, 0) 0x88a078ba  size(h, &n) 0x8809e3e4  read(h, b, n, &got, 0) 0x8809e242
  *   close(h) 0x88a07820   SFS_FindFirstFile(pat, &fd) 0x8809e3e8   SFS_FindNextFile(h, &fd) 0x8809e6e8
  *   SFS_FindClose(h) 0x8809e726   find data: 0x22c bytes, UTF-16 name at +0x1c
@@ -91,6 +98,37 @@ struct mmi_string { const u16 *wstr; u16 len; };
 #define so_recvfrom           ((s32 (*)(s32 so, void *buf, u32 len, u32 flags, void *from))0x88097a6f)
 #define so_errno              ((s32 (*)(s32 so))0x88097a9f)
 #define so_close              ((s32 (*)(s32 so))0x88097a9b)
+/* mbedtls */
+#define tls_ssl_init          ((void (*)(void *ssl))0x882d83dd)
+#define tls_ssl_setup         ((int (*)(void *ssl, const void *conf))0x882d83e5)
+#define tls_ssl_free          ((void (*)(void *ssl))0x882d97bb)
+#define tls_set_hostname      ((int (*)(void *ssl, const char *host))0x882d88c1)
+#define tls_set_bio           ((void (*)(void *ssl, void *p, void *f_send, void *f_recv, void *f_recv_timeout))0x882d86af)
+#define tls_ssl_handshake     ((int (*)(void *ssl))0x882d8fd5)
+#define tls_ssl_read          ((int (*)(void *ssl, void *buf, u32 len))0x884f58c3)
+#define tls_ssl_write         ((int (*)(void *ssl, const void *buf, u32 len))0x884f5eb9)
+#define tls_config_init       ((void (*)(void *conf))0x882d989b)
+#define tls_config_defaults   ((int (*)(void *conf, int endpoint, int transport, int preset))0x882d98a1)
+#define tls_config_free       ((void (*)(void *conf))0x882d99a9)
+#define tls_conf_authmode     ((void (*)(void *conf, int mode))0x882d868f)
+#define tls_conf_rng          ((void (*)(void *conf, void *f_rng, void *p_rng))0x882d86a3)
+#define tls_entropy_init      ((void (*)(void *ctx))0x882d59af)
+#define tls_entropy_free      ((void (*)(void *ctx))0x882d59e7)
+#define tls_entropy_add_source ((int (*)(void *ctx, void *f_source, void *p, u32 threshold, int strong))0x882d5951)
+#define TLS_ENTROPY_FUNC      ((void *)0x882d5b75)
+#define tls_drbg_init         ((void (*)(void *ctx))0x88090415)
+#define tls_drbg_free         ((void (*)(void *ctx))0x88090435)
+#define tls_drbg_seed         ((int (*)(void *ctx, void *f_entropy, void *p_entropy, const void *custom, u32 len))0x88090747)
+#define TLS_DRBG_RANDOM       ((void *)0x88090899)
+#define TLS_SSL_SIZE          0x200	/* real sizes 0x118 / 0xbc / 0x144 / 0x278, rounded up */
+#define TLS_CONF_SIZE         0x100
+#define TLS_DRBG_SIZE         0x200
+#define TLS_ENTROPY_SIZE      0x300
+#define TLS_ERR_WANT_READ     (-0x6900)
+#define TLS_ERR_WANT_WRITE    (-0x6880)
+#define TLS_ERR_CLOSE_NOTIFY  (-0x7880)
+#define NET_ERR_SEND_FAILED   (-0x004e)
+#define NET_ERR_RECV_FAILED   (-0x004c)
 #define SO_NBIO               0x1014u
 #define AF_INET               2u
 #define PDP_APP_ID            0x5344u	/* our id with the PDP manager (it keeps ids in a list, compared) */
@@ -180,6 +218,8 @@ struct state {
 	s32 socks[SDK_MAX_SOCKS];	/* sci_sock descriptors, SOCK_FREE = free. Descriptors are pointers
 					 * (0x81xxxxxx: negative as s32) - only -1 means "none" */
 	u8 sock_addr[SDK_MAX_SOCKS][16];	/* where each TCP socket connects (for sock_status) */
+	struct { u8 used, sock; void *ssl, *conf; } tls[SDK_MAX_TLS];
+	void *drbg, *entropy;		/* the app's random generator, seeded on the first tls_open */
 	u16 names[MAX_APPS][NAME_LEN];
 	struct msg text;		/* error text */
 	u8 fd[FIND_DATA_SIZE];
@@ -498,11 +538,13 @@ static int api_net_state(void)
 	return st ? (int)st->net : SDK_NET_OFF;
 }
 
+static void tls_drop_sock(struct state *st, int h);
+
 static void socks_close_all(struct state *st)
 {
 	u32 k;
 	for (k = 0; k < SDK_MAX_SOCKS; k++)
-		if (st->socks[k] != SOCK_FREE) { so_close(st->socks[k]); st->socks[k] = SOCK_FREE; }
+		if (st->socks[k] != SOCK_FREE) { tls_drop_sock(st, (int)k + 1); so_close(st->socks[k]); st->socks[k] = SOCK_FREE; }
 }
 
 static void net_down(struct state *st)
@@ -632,7 +674,187 @@ static void api_sock_close(int h)
 {
 	struct state *st = state_of(APP_WIN_ID);
 	s32 *so = st ? sock_of(st, h) : 0;
-	if (so) { so_close(*so); *so = SOCK_FREE; }
+	if (so) { tls_drop_sock(st, h); so_close(*so); *so = SOCK_FREE; }
+}
+
+/* ---- v4: TLS ---- */
+
+/* entropy for mbedtls: how many loop turns fit before the ms counter moves (interrupts, caches and the
+ * bus make that jitter), mixed with the CPU's generic timer if it runs. Not a hardware RNG - see NOTES. */
+static int tls_entropy_source(void *data, unsigned char *out, u32 len, u32 *olen)
+{
+	u32 i, t, n, lo, hi, acc = (u32)data ^ (u32)&i;
+	if (len > 32) len = 32;
+	for (i = 0; i < len; i++) {
+		t = k_ticks();
+		n = 0;
+		while (k_ticks() == t && n < 4000000u) n++;
+		__asm__ volatile ("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));	/* CNTPCT */
+		acc = (acc ^ n ^ t << 11 ^ lo ^ hi << 3) * 2654435761u;
+		acc ^= acc >> 15;
+		out[i] = (u8)(acc ^ acc >> 8 ^ acc >> 24);
+	}
+	*olen = len;
+	return 0;
+}
+
+/* BIO callbacks: p = the socket slot */
+static int tls_bio_send(void *p, const unsigned char *buf, u32 len)
+{
+	s32 so = *(s32 *)p, r, e;
+	if (so == SOCK_FREE) return NET_ERR_SEND_FAILED;
+	r = so_send(so, buf, len, 0);
+	if (r >= 0) return (int)r;
+	e = so_errno(so);
+	return e == E_WOULDBLOCK || e == E_INPROGRESS ? TLS_ERR_WANT_WRITE : NET_ERR_SEND_FAILED;
+}
+
+static int tls_bio_recv(void *p, unsigned char *buf, u32 len)
+{
+	s32 so = *(s32 *)p, r, e;
+	if (so == SOCK_FREE) return NET_ERR_RECV_FAILED;
+	r = so_recv(so, buf, len, 0);
+	if (r >= 0) return (int)r;
+	e = so_errno(so);
+	return e == E_WOULDBLOCK || e == E_INPROGRESS ? TLS_ERR_WANT_READ : NET_ERR_RECV_FAILED;
+}
+
+static void *zalloc(u32 n)
+{
+	u8 *p = k_alloc(n, 0x44444444u, "sdk tls", __LINE__);
+	u32 i;
+	if (p) for (i = 0; i < n; i++) p[i] = 0;
+	return p;
+}
+
+static void tls_free_slot(struct state *st, u32 k)
+{
+	if (!st->tls[k].used) return;
+	if (st->tls[k].ssl) { tls_ssl_free(st->tls[k].ssl); k_free(st->tls[k].ssl); }
+	if (st->tls[k].conf) { tls_config_free(st->tls[k].conf); k_free(st->tls[k].conf); }
+	st->tls[k].ssl = st->tls[k].conf = 0;
+	st->tls[k].used = 0;
+}
+
+/* a socket is closing: free the TLS that runs over it (so a later socket in the same slot can't be
+ * mistaken for it) */
+static void tls_drop_sock(struct state *st, int h)
+{
+	u32 k;
+	for (k = 0; k < SDK_MAX_TLS; k++)
+		if (st->tls[k].used && st->tls[k].sock == h) tls_free_slot(st, k);
+}
+
+static void tls_end_all(struct state *st)
+{
+	u32 k;
+	for (k = 0; k < SDK_MAX_TLS; k++) tls_free_slot(st, k);
+	if (st->drbg) { tls_drbg_free(st->drbg); k_free(st->drbg); st->drbg = 0; }
+	if (st->entropy) { tls_entropy_free(st->entropy); k_free(st->entropy); st->entropy = 0; }
+}
+
+/* the random generator, once per app run */
+static int tls_rng(struct state *st)
+{
+	static const char pers[] = "nokia235 sdk tls";
+	int r;
+	if (st->drbg) return 0;
+	st->entropy = zalloc(TLS_ENTROPY_SIZE);
+	st->drbg = zalloc(TLS_DRBG_SIZE);
+	if (!st->entropy || !st->drbg) goto fail;
+	tls_entropy_init(st->entropy);
+	r = tls_entropy_add_source(st->entropy, (void *)tls_entropy_source, st, 32, 1);
+	if (r) goto fail_r;
+	tls_drbg_init(st->drbg);
+	r = tls_drbg_seed(st->drbg, TLS_ENTROPY_FUNC, st->entropy, pers, sizeof(pers) - 1);
+	if (r) goto fail_r;
+	return 0;
+fail:
+	r = -1;
+fail_r:
+	if (st->drbg) { tls_drbg_free(st->drbg); k_free(st->drbg); st->drbg = 0; }
+	if (st->entropy) { tls_entropy_free(st->entropy); k_free(st->entropy); st->entropy = 0; }
+	return r;
+}
+
+static int api_tls_open(int sock, const char *host, u32 flags)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, sock) : 0;
+	u32 k;
+	int r;
+	if (!so || flags != SDK_TLS_NO_VERIFY) return -1;
+	for (k = 0; k < SDK_MAX_TLS && st->tls[k].used; k++) ;
+	if (k == SDK_MAX_TLS) return -3;
+	r = tls_rng(st);
+	if (r) return r < 0 ? r : -2;
+	st->tls[k].used = 1;
+	st->tls[k].sock = (u8)sock;
+	st->tls[k].ssl = zalloc(TLS_SSL_SIZE);
+	st->tls[k].conf = zalloc(TLS_CONF_SIZE);
+	if (!st->tls[k].ssl || !st->tls[k].conf) { tls_free_slot(st, k); return -4; }
+	tls_ssl_init(st->tls[k].ssl);
+	tls_config_init(st->tls[k].conf);
+	r = tls_config_defaults(st->tls[k].conf, 0, 0, 0);	/* client, stream, default preset */
+	if (r) { tls_free_slot(st, k); return r; }
+	tls_conf_authmode(st->tls[k].conf, 0);			/* MBEDTLS_SSL_VERIFY_NONE (for now) */
+	tls_conf_rng(st->tls[k].conf, TLS_DRBG_RANDOM, st->drbg);
+	r = tls_ssl_setup(st->tls[k].ssl, st->tls[k].conf);
+	if (r) { tls_free_slot(st, k); return r; }
+	if (host && host[0]) {
+		r = tls_set_hostname(st->tls[k].ssl, host);	/* SNI */
+		if (r) { tls_free_slot(st, k); return r; }
+	}
+	tls_set_bio(st->tls[k].ssl, so, (void *)tls_bio_send, (void *)tls_bio_recv, 0);
+	return (int)k + 1;
+}
+
+static void *tls_of(struct state *st, int t)
+{
+	if (t < 1 || t > SDK_MAX_TLS || !st->tls[t - 1].used) return 0;
+	if (!sock_of(st, st->tls[t - 1].sock)) return 0;		/* its socket is gone */
+	return st->tls[t - 1].ssl;
+}
+
+static int tls_result(int r)
+{
+	return r == TLS_ERR_WANT_READ || r == TLS_ERR_WANT_WRITE ? SDK_EAGAIN : r;
+}
+
+static int api_tls_handshake(int t)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	void *ssl = st ? tls_of(st, t) : 0;
+	int r;
+	if (!ssl) return -1;
+	r = tls_ssl_handshake(ssl);
+	if (r == 0) return 1;
+	return tls_result(r) == SDK_EAGAIN ? 0 : r;
+}
+
+static int api_tls_send(int t, const void *buf, u32 n)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	void *ssl = st ? tls_of(st, t) : 0;
+	if (!ssl || !buf) return -1;
+	return tls_result(tls_ssl_write(ssl, buf, n));
+}
+
+static int api_tls_recv(int t, void *buf, u32 n)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	void *ssl = st ? tls_of(st, t) : 0;
+	int r;
+	if (!ssl || !buf) return -1;
+	r = tls_ssl_read(ssl, buf, n);
+	if (r == TLS_ERR_CLOSE_NOTIFY) return 0;
+	return tls_result(r);
+}
+
+static void api_tls_close(int t)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	if (st && t >= 1 && t <= SDK_MAX_TLS) tls_free_slot(st, (u32)t - 1);
 }
 
 static const struct sdk_api api = {
@@ -670,6 +892,11 @@ static const struct sdk_api api = {
 	.sock_sendto = api_sock_sendto,
 	.sock_recvfrom = api_sock_recvfrom,
 	.sock_close = api_sock_close,
+	.tls_open = api_tls_open,
+	.tls_handshake = api_tls_handshake,
+	.tls_send = api_tls_send,
+	.tls_recv = api_tls_recv,
+	.tls_close = api_tls_close,
 };
 
 /* ---- the app list ---- */
@@ -782,6 +1009,7 @@ static void end_app(struct state *st)
 	st->fn = 0;
 	if (fn) fn(st->ctx, SDK_EV_CLOSE, 0);
 	st->ctx = 0;
+	tls_end_all(st);
 	net_down(st);
 	for (k = 0; k < SDK_MAX_FILES; k++)
 		if (st->files[k]) { fs_close(st->files[k]); st->files[k] = 0; }

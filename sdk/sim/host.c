@@ -43,6 +43,11 @@ IMPORT("sock_recv") int js_sock_recv(int s, void *buf, u32 n);
 IMPORT("sock_sendto") int js_sock_sendto(int s, const void *buf, u32 n, u32 ip, u32 port);
 IMPORT("sock_recvfrom") int js_sock_recvfrom(int s, void *buf, u32 n, u32 *ip, u32 *port);
 IMPORT("sock_close") void js_sock_close(int s);
+IMPORT("tls_open") int js_tls_open(int sock, const char *host, u32 flags);
+IMPORT("tls_handshake") int js_tls_handshake(int t);
+IMPORT("tls_send") int js_tls_send(int t, const void *buf, u32 n);
+IMPORT("tls_recv") int js_tls_recv(int t, void *buf, u32 n);
+IMPORT("tls_close") void js_tls_close(int t);
 
 /* the phone's client rect in portrait (0x885715e0: top = 28, bottom = 320 - 1 - 39) */
 #define CLIENT_L 0
@@ -177,6 +182,11 @@ static const struct sdk_api api = {
 	.sock_sendto = js_sock_sendto,
 	.sock_recvfrom = js_sock_recvfrom,
 	.sock_close = js_sock_close,
+	.tls_open = js_tls_open,
+	.tls_handshake = js_tls_handshake,
+	.tls_send = js_tls_send,
+	.tls_recv = js_tls_recv,
+	.tls_close = js_tls_close,
 };
 
 int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);

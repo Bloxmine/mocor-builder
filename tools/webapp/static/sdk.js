@@ -113,6 +113,7 @@ class SdkSim {
       sock_open() { return -1; }, sock_connect() { return -1; }, sock_status() { return -1; },
       sock_send() { return -1; }, sock_recv() { return -1; }, sock_sendto() { return -1; },
       sock_recvfrom() { return -1; }, sock_close() {},
+      tls_open() { return -1; }, tls_handshake() { return -1; }, tls_send() { return -1; }, tls_recv() { return -1; }, tls_close() {},
     } };
     const { instance } = await WebAssembly.instantiate(bytes, imports);
     this.ex = instance.exports; this.mem = instance.exports.memory; this.running = true;
