@@ -1426,7 +1426,8 @@ Found offline in a full Thumb disassembly of the MMI image (`llvm-objdump` over 
 **Key messages: `0xfa00 | key code` = key press.** Counts of `movw #0xfaXX` across the image: `0xfa01`-
 `0xfa04` ~30 each, `0xfa08`-`0xfa13` (12 consecutive), `0xfa16` 88, `0xfa17` 54, `0xfa1b` 14. A jump table at
 `0x880fff78` (an on-screen keypad: control ids `0x150032 + n` → key messages) fixes the digits: buttons
-0-9 → `0xfa08`-`0xfa11`, then `*` `0xfa12`, `#` `0xfa13`, then `0xfa01`-`0xfa04` (up, down, left, right - order
+0-9 → `0xfa08`-`0xfa11`, then `*` `0xfa12`, `#` `0xfa13` (**wrong - see the correction in step 4: the
+buttons are in dial-pad order 1-9, *, 0, #**), then `0xfa01`-`0xfa04` (up, down, left, right - order
 by MOCOR convention, not proven), the middle softkey `0xe004` and cancel `0xfa17`. The same codes appear
 with `0xfb`, `0xfc` (`0xfb08`-`0xfb13`, `0xfc08`-`0xfc13`) and `0xfd` - release (confirmed on hardware), and
 probably long press and repeat; the demo app shows the raw message to confirm.
@@ -1533,6 +1534,14 @@ Checked headless (Node: DEMO and CATCH event flows; Chromium screenshots of both
 31 characters, no folders; the folder is created on the first write; at most 4 open, closed when the app
 ends). Checked in the disassembly: seek passes `r1` = 0, the offset in `r2:r3`, origin on the stack (as the
 stock callers); layer info gets four out-pointers with the last on the stack.
+
+**Correction - digit key codes (hardware, 2026-11-27):** in Catch, 5 moved the paddle left and 4 / 6 did
+nothing. Catch took digit n as `0x08 + n`; 5 arriving as `0x0c` (= its "4") and 6 as `0x0d` (= its "5", start)
+means **1-9 = `0x08`-`0x10`**. The keypad jump table above lists its 12 buttons in dial-pad order, and the
+firmware has the string `"123456789*0#"` at `0x8862f007` (between other key tables), so the rest is taken
+to be **`*` = `0x11`, 0 = `0x12`, # = `0x13`** (to confirm with DEMO, which shows the code). The earlier
+"buttons 0-9 → `0xfa08`-`0xfa11`" reading assumed the wrong button order. `sdk.h` now has `SDK_KEY_1`,
+`SDK_KEY_STAR` = 0x11, `SDK_KEY_0` = 0x12 and `sdk_key_digit()`; DEMO, Catch and the simulator use them.
 
 `sdk/apps/catch` (API v2): catch falling coins with a paddle; sprites made at start and drawn with `blit`
 (magenta = transparent), movement timed with `ticks`, centred text with `text_width`, best score in

@@ -14,9 +14,10 @@
 
 const SDK_EV = { PAINT: 1, KEY: 2, TIMER: 3, CLOSE: 4 };
 const SIM = { W: 240, H: 320, CLIENT: [0, 28, 239, 281] };
-const KEYMAP = { ArrowUp: 0x01, ArrowDown: 0x02, ArrowLeft: 0x03, ArrowRight: 0x04, "*": 0x12, "#": 0x13,
+// digits in keypad order 1..9, *, 0, # = 0x08..0x13 (sdk.h)
+const KEYMAP = { ArrowUp: 0x01, ArrowDown: 0x02, ArrowLeft: 0x03, ArrowRight: 0x04, "*": 0x11, "0": 0x12, "#": 0x13,
   Enter: 0x1b, " ": 0x1b, q: 0x16, Q: 0x16 };
-for (let d = 0; d <= 9; d++) KEYMAP[String(d)] = 0x08 + d;
+for (let d = 1; d <= 9; d++) KEYMAP[String(d)] = 0x07 + d;
 let SIM_FONT = null;
 
 function rgb565(c) {
@@ -234,8 +235,8 @@ async function renderApps(c) {
     el("div", { class: "row3" }, kb("Select", 0x16, 0xe001, "soft"), kb("●", 0x1b), kb("Back", 0x17, 0, "soft")),
     el("div", { class: "row3" }, el("span"), kb("▲", 0x01), el("span")),
     el("div", { class: "row3" }, kb("◀", 0x03), kb("▼", 0x02), kb("▶", 0x04)),
-    ...[[1, 2, 3], [4, 5, 6], [7, 8, 9]].map(r => el("div", { class: "row3" }, r.map(d => kb(String(d), 0x08 + d)))),
-    el("div", { class: "row3" }, kb("*", 0x12), kb("0", 0x08), kb("#", 0x13)));
+    ...[[1, 2, 3], [4, 5, 6], [7, 8, 9]].map(r => el("div", { class: "row3" }, r.map(d => kb(String(d), 0x07 + d)))),
+    el("div", { class: "row3" }, kb("*", 0x11), kb("0", 0x12), kb("#", 0x13)));
   const phone = el("div", { class: "sdk-phone", tabindex: "0", title: "Click here, then use the keyboard: arrows, 0-9, * #, Enter = centre, Q = left softkey, Esc = Back" }, canvas, pad);
   phone.addEventListener("keydown", e => {
     if (e.key === "Escape" || e.key === "Backspace") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) sim.key(0x17, 0); return; }

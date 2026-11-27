@@ -107,8 +107,8 @@ static int key(struct demo *d, u32 arg)
 	case SDK_KEY_OK: case SDK_KEY_CENTRE:
 		return 1;
 	}
-	if (code >= SDK_KEY_0 && code <= SDK_KEY_0 + 9) {
-		d->colour_index = code - SDK_KEY_0;
+	if (sdk_key_digit(code) >= 0) {
+		d->colour_index = (u32)sdk_key_digit(code);
 		return 1;
 	}
 	return 0;				/* everything else (red key...) stays with the phone */

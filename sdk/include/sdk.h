@@ -58,13 +58,23 @@ typedef int (*sdk_handler)(void *ctx, u32 event, u32 arg);
 #define SDK_KEY_KIND(arg) ((arg) >> 8 & 0xffu)
 #define SDK_KEY_RAW(arg)  ((arg) >> 16)
 enum { SDK_KEY_PRESS = 0, SDK_KEY_RELEASE = 1, SDK_KEY_LONG = 2, SDK_KEY_REPEAT = 3 };
+/* Key codes. The digits run in keypad order 1..9, *, 0, # (0x08-0x13): seen on the phone for 1-9
+ * (API v2, Catch: 5 = 0x0c); *, 0, # follow the firmware's own key table "123456789*0#" and keypad
+ * jump table. Use sdk_key_digit() for digits. */
 enum {
 	SDK_KEY_UP = 0x01, SDK_KEY_DOWN = 0x02, SDK_KEY_LEFT = 0x03, SDK_KEY_RIGHT = 0x04,
-	SDK_KEY_0 = 0x08,		/* SDK_KEY_0 + n for digit n, 0..9 */
-	SDK_KEY_STAR = 0x12, SDK_KEY_HASH = 0x13,
+	SDK_KEY_1 = 0x08,		/* SDK_KEY_1 + n - 1 for digit n, 1..9 */
+	SDK_KEY_STAR = 0x11, SDK_KEY_0 = 0x12, SDK_KEY_HASH = 0x13,
 	SDK_KEY_OK = 0x16,		/* left softkey */
 	SDK_KEY_CENTRE = 0x1b,		/* centre (select) key */
 };
+
+/* 0-9 for a digit key code, -1 for anything else */
+static inline int sdk_key_digit(u32 code)
+{
+	if (code >= SDK_KEY_1 && code <= SDK_KEY_1 + 8) return (int)(code - SDK_KEY_1) + 1;
+	return code == SDK_KEY_0 ? 0 : -1;
+}
 
 /* colours are RGB565 */
 #define SDK_RGB(r, g, b) ((u16)(((r) & 0xf8) << 8 | ((g) & 0xfc) << 3 | (b) >> 3))

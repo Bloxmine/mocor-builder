@@ -165,14 +165,15 @@ static void paint(struct game *g)
 static int key(struct game *g, u32 arg)
 {
 	u32 code = SDK_KEY_CODE(arg), kind = SDK_KEY_KIND(arg);
-	int left = code == SDK_KEY_LEFT || code == SDK_KEY_0 + 4;
-	int right = code == SDK_KEY_RIGHT || code == SDK_KEY_0 + 6;
+	int digit = sdk_key_digit(code);
+	int left = code == SDK_KEY_LEFT || digit == 4;
+	int right = code == SDK_KEY_RIGHT || digit == 6;
 	if (left || right) {
 		if (kind == SDK_KEY_PRESS || kind == SDK_KEY_REPEAT) g->dir = left ? -1 : 1;
 		else if (kind == SDK_KEY_RELEASE) g->dir = 0;
 		return 1;
 	}
-	if ((code == SDK_KEY_CENTRE || code == SDK_KEY_0 + 5) && kind == SDK_KEY_PRESS) {
+	if ((code == SDK_KEY_CENTRE || digit == 5) && kind == SDK_KEY_PRESS) {
 		if (!g->playing) start(g);
 		return 1;
 	}
