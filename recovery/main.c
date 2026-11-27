@@ -6,7 +6,7 @@
 #include "sd.h"
 #include "nand.h"
 
-#define VERSION "0.5.1"
+#define VERSION "0.5.2"
 
 /* ---- data blobs appended by tools/build_recovery.py ---- */
 
@@ -654,47 +654,104 @@ static const struct { uint32_t first, n; } dump_ranges[] = {
 #define DUMP_PER_LINE 4
 #define DUMP_LINES 14			/* 8 + 4 + 2 lines of up to four registers */
 
-static void analog_dump(void) {
-	static char lines[DUMP_LINES][31];
-	static const char *items[6];
-	menu_t m = { "Analog codec dump", items, 0 };
-	int nl = 0, timeouts = 0, page = 0, pages, i, k;
+/* rows of DUMP_PER_LINE registers ("off v v v v"), read with the bounded adi_read_to(); returns the
+ * row count and adds read failures to *timeouts and non-zero values to *nonzero */
+static int dump_rows(char (*lines)[31], unsigned first_range, unsigned n_ranges, int *timeouts, int *nonzero) {
+	int nl = 0, i, k;
 	unsigned r;
-	char b[31], *p;
-	for (r = 0; r < sizeof(dump_ranges) / sizeof(dump_ranges[0]); r++)
+	char *p;
+	for (r = first_range; r < first_range + n_ranges; r++)
 		for (i = 0; i < (int)dump_ranges[r].n; i += DUMP_PER_LINE) {
 			uint32_t a0 = dump_ranges[r].first + i * 4, v;
 			p = hex(lines[nl], a0 & 0xfff, 3);
 			for (k = 0; k < DUMP_PER_LINE && i + k < (int)dump_ranges[r].n; k++) {
 				*p++ = ' ';
-				if (adi_read_to(a0 + k * 4, &v)) { p = str(p, "----"); timeouts++; }
-				else p = hex(p, v, 4);
+				if (adi_read_to(a0 + k * 4, &v)) { p = str(p, "----"); (*timeouts)++; }
+				else { p = hex(p, v, 4); if (v) (*nonzero)++; }
 			}
 			nl++;
 		}
-	pages = (nl + 5) / 6;
-	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
-	log_line("ADI regs, 16 bit, read only");
-	log_line("row 40608xxx, +4 per column");
-	p = str(b, "Timeouts: "); dec(p, timeouts); log_line(b);
+	return nl;
+}
+
+/* page through rows six at a time under the current log lines; RSK leaves */
+static void dump_pages(const char *title, char (*lines)[31], int nl) {
+	static const char *items[6];
+	menu_t m = { title, items, 0 };
+	int page = 0, pages = (nl + 5) / 6, i, k;
+	char b[31], *p;
 	for (;;) {
-		int kk;
 		m.count = 0;
 		for (i = page * 6; i < nl && i < page * 6 + 6; i++) items[m.count++] = lines[i];
 		p = str(b, "Page "); p = dec(p, page + 1); p = str(p, "/"); p = dec(p, pages);
 		str(p, "  OK=next RSK=back");
 		draw(&m, -1, b);
-		kk = wait_key();
-		if (kk == KEY_RSOFT) break;
-		if (kk == KEY_UP || kk == KEY_LEFT) page = page ? page - 1 : pages - 1;
+		k = wait_key();
+		if (k == KEY_RSOFT) break;
+		if (k == KEY_UP || k == KEY_LEFT) page = page ? page - 1 : pages - 1;
 		else page = page + 1 < pages ? page + 1 : 0;
 	}
 	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
 }
 
+static void analog_dump(void) {
+	static char lines[DUMP_LINES][31];
+	int nl, timeouts = 0, nonzero = 0, i;
+	char b[31], *p;
+	nl = dump_rows(lines, 0, sizeof(dump_ranges) / sizeof(dump_ranges[0]), &timeouts, &nonzero);
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	log_line("ADI regs, 16 bit, read only");
+	log_line("row 40608xxx, +4 per column");
+	p = str(b, "Timeouts: "); dec(p, timeouts); log_line(b);
+	dump_pages("Analog codec dump", lines, nl);
+}
+
+/* ---- codec power probe ----
+ * PWR_S step 0 of the stock codec driver (0x80a3221a): 0x40608c08 |= 0x10, the codec's power bit.
+ * Read-change-write of that one register only - the same kind of access recovery already makes to it
+ * on every start (fpdoom's backlight init: 0x40608c08 |= 0x200) - then the two codec banks are read
+ * with the bounded adi_read_to(), and the bit is cleared again if this probe set it. Every other bit
+ * of 0x40608c08 is written back as read. No other analog-die register is written. */
+#define PMU_EN   0x40608c08u
+#define CODEC_PD 0x10u
+
+static void codec_power_probe(void) {
+	static char lines[12][31];
+	uint32_t before, on, cur, after = 0, set;
+	int nl, timeouts = 0, nonzero = 0, i;
+	char b[31], *p;
+	if (!confirm("Codec power probe", "Sets 0x40608c08 bit 0x10,", "reads codec banks, clears it.")) return;
+	for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+	if (adi_read_to(PMU_EN, &before)) {
+		static const char *const none[] = { 0 };
+		menu_t m = { "Codec power probe", none, 0 };
+		log_line("Can't read 0x40608c08 -");
+		log_line("nothing written.");
+		draw(&m, -1, "RSK=back");
+		wait_back();
+		for (i = 0; i < LOG_LINES; i++) logbuf[i][0] = 0;
+		return;
+	}
+	set = CODEC_PD & ~before;		/* only if it was off */
+	adi_write(PMU_EN, (before | CODEC_PD) & 0xffff);
+	wait_ms(5);				/* let the domain come up (the stock driver waits a tick) */
+	if (adi_read_to(PMU_EN, &on)) on = 0xffffffff;
+	nl = dump_rows(lines, 0, 2, &timeouts, &nonzero);	/* 0x40608700-77c and 0x40608800-83c */
+	if (set && !adi_read_to(PMU_EN, &cur)) adi_write(PMU_EN, cur & ~set & 0xffff);
+	adi_read_to(PMU_EN, &after);
+
+	p = str(b, "c08 before "); p = hex(p, before, 4); log_line(b);
+	p = str(b, "c08 on     "); p = hex(p, on, 4); log_line(b);
+	p = str(b, "c08 after  "); p = hex(p, after, 4); log_line(b);
+	p = str(b, "Non-zero: "); p = dec(p, nonzero); p = str(p, " timeouts: "); dec(p, timeouts);
+	log_line(b);
+	dump_pages("Codec power probe", lines, nl);
+}
+
 static void advanced(void) {
-	static const char *const items[] = { "Memory test", "Audio gate probe", "Analog codec dump", "Key test" };
-	static const menu_t am = { "Advanced", items, 4 };
+	static const char *const items[] = { "Memory test", "Audio gate probe", "Analog codec dump",
+		"Codec power probe", "Key test" };
+	static const menu_t am = { "Advanced", items, 5 };
 	int sel = 0;
 	for (;;) {
 		int c = run_menu(&am, sel);
@@ -703,6 +760,7 @@ static void advanced(void) {
 		if (c == 0) mem_test();
 		else if (c == 1) audio_probe();
 		else if (c == 2) analog_dump();
+		else if (c == 3) codec_power_probe();
 		else key_test();
 	}
 }

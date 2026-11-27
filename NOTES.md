@@ -1039,6 +1039,10 @@ could see. What stands is narrower: bits `0x40` / `0x80` are not audio. Also exp
    code holds. The all-zero codec banks are ambiguous: either every codec register resets to 0, or the
    banks sit behind the codec power bit (`0x40608c08` bit `0x10`, `PWR_S` step 0) and read 0 while it
    is off. Setting that one bit, re-reading, and clearing it would tell them apart.
+   ⏳ mocor recovery v0.5.2 adds **Advanced › Codec power probe**: `0x40608c08 |= 0x10` as a
+   read-change-write (other bits written back as read), 5 ms, read both banks, clear the bit if the
+   probe set it. Disassembly checked: the only analog-die writes in `main.c` are these two, both to
+   `0x40608c08` (`(before | 0x10) & 0xffff`, then `cur & 0xffef`). Awaiting a hardware run.
 4. Then a square wave out of the speaker. Read and log every register before writing any of them, and
    do not write a bit whose owner is unidentified: on this chip the same analog-die block holds the
    backlight, the regulators, an RF path and the watchdog's enable.
