@@ -1716,6 +1716,15 @@ User's wish: a calendar with tags, colours, list / week / day views (the stock o
 - Events are stored as **alarm-service records** ("[MMIsch]OpenRecord ... alarm record"), so reminders
   ring through the alarm service. Not yet found: the record layout and the read / add / delete calls.
 - Tags and colours do not exist in the stock data; they need storage of their own.
+- **Event storage** (2026-11-27): 53 slots, ids 0-52 (0-9 alarms; the schedule list scans 10-29, i.e. 20
+  calendar events). `0x88308c30(id)` returns the slot's 0x34-byte table entry in RAM (base + id * 0x34;
+  NULL for id >= 53): +0 valid, u16 year / u8 month / u8 day at +0xe (and again at +0x1e), +0x24 repeat mode
+  (0-5). `0x88309430(id, out)` = read event: copies the entry, then NV item `0x160001 + id` (0x10c bytes of
+  content) to +0x34, then 0x202 more bytes - 0x344 in all. The "All schedules" window keeps `{u16 count;
+  u16 ids[]}` (built by `0x8808608a`, filtered by date and repeat mode).
+- `sdk/apps/calprobe` (research): writes all 53 slots (`read_event` only for valid ones) to
+  `E:\APPS\CALPROBE\DUMP.BIN` (53 x 0x348 bytes) so the layout can be decoded on the PC from events with
+  known contents. The stock Calendar is menu id 0x20 (hidden on the user's phone; `stepN2_nv_menu.sh --add 0x20`).
 
 ## Open questions
 
