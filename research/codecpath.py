@@ -63,13 +63,19 @@ def s32(v):
 
 
 class Walker:
-    def __init__(self, img):
+    def __init__(self, img, base=None):
+        """img: the kernel image (default) or, with base=0x88000000, the MMI app image. Only the kernel has
+        the scatter table this tool understands, so for another image RW/BSS memory is simply unknown."""
         self.img = img
         d, w = litpool.load(img)
-        self.d, self.B = d, litpool.BASE_KERNEL
+        self.d, self.B = d, base if base is not None else litpool.BASE_KERNEL
         self.lit = dict(litpool.all_literals(d, w))
-        ld, ex, sz, _ = scatter.table(d)[0]
-        self.rw, _ = scatter.decompress(d, ld - self.B, sz)
+        self.kernel = self.B == litpool.BASE_KERNEL
+        if self.kernel:
+            ld, ex, sz, _ = scatter.table(d)[0]
+            self.rw, _ = scatter.decompress(d, ld - self.B, sz)
+        else:
+            self.rw = b""
         self.bl = dict(bl_sites(d, self.B))
         # function entries = targets of genuine BL (h2 & 0xD000 == 0xD000), not of B.W: an unconditional
         # branch to one of these is a tail call, any other is a jump inside the current function
@@ -87,7 +93,8 @@ class Walker:
         self.sim.update(MMIO)
         self.touched = []
         self.over = {}				# byte-granular memory written by the walked code
-        self.zero = [(ex, ex + sz) for ld_, ex, sz, h in scatter.table(d) if h == scatter.H_ZERO]
+        self.zero = [(ex, ex + sz) for ld_, ex, sz, h in scatter.table(d) if h == scatter.H_ZERO] \
+            if self.kernel else []
         self.next_state = None
         self.wait = None
 
@@ -118,7 +125,7 @@ class Walker:
     def rows(self, va):
         key = va & ~0xFFF
         if key not in self.cache:
-            rows = codecmap.disasm(self.img, key - self.B, 0x1400, self.td)
+            rows = codecmap.disasm(self.img, key - self.B, 0x1400, self.td, self.B)
             self.cache[key] = {a: ins for a, ins in rows}
         return self.cache[key]
 

@@ -57,7 +57,7 @@ def data_of(raw):
 
 
 def build_app():
-    cf = ["--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os", "-ffreestanding",
+    cf = ["-std=c11", "--target=armv7a-none-eabi", "-mcpu=cortex-a7", "-mthumb", "-mfloat-abi=soft", "-Os", "-ffreestanding",
           "-fno-builtin", "-nostdlib", "-fno-pic", "-mno-unaligned-access", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory() as td:
         o, elf, b = (os.path.join(td, x) for x in ("hello.o", "hello.elf", "hello.bin"))

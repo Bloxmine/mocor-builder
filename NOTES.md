@@ -1235,7 +1235,7 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   | Message | Torch does | Likely meaning |
   |---|---|---|
   | `0xf021` | resets state, `0x88a0dd94` | open window |
-  | `0xf024` | `0x88a0dd94` | full paint |
+  | `0xf024` | `0x88a0dd94` | ~~full paint~~ - corrected below: paint is `0xf025` |
   | `0xf022` | returns handled | focus |
   | `0xe001`, `0xfa16` | toggles the light | OK (softkey control / key) |
   | `0xe002`, `0xfa17` | **`MMK_CloseWin(win_id)`** (`0x880e75ae`, call at `0x889cfc88`) | **cancel** |
@@ -1249,6 +1249,25 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   froze. With HELLO open it still slept, woke and showed the lock screen; only our window ignored its
   keys. So answering "not handled" is harmless for everything except what a window must handle itself
   (cancel; and painting, still open).
+- **M1.2: a text control, copied from the stock Help window** (2026-11-27). Walking every window
+  handler on the `0xf024` path showed stock paint code shares no drawing primitive (most windows are
+  controls that paint themselves; the one common call, `0x884c3cb2`, is `MMIDEFAULT_AllowOpenKeylocWin`).
+  The three "Help" windows are exactly title + text + Back: `f001 | f002 | f021 Help | **f008 ctrl_id** |
+  f020 "" "" Back | f030` - `0xf008` (1 value) creates a text control. Help's handler (`0x884dc9a6`):
+
+  | Message | Help does |
+  |---|---|
+  | `0xe002`, `0xfa17` | `MMK_CloseWin` (second confirmation of cancel) |
+  | `0xf021` open | `0x880e0fce(text_id, &{wchar *ptr; u16 len})` get resource text; **`0x88a0ddc4(win, ptr, len, 0)` set title**; **`0x880d8ca8(ctrl, ptr, len, 0)` set the text control's string**; `0x88a0af24(win, ctrl)` focus it |
+  | `0xf025` | `0x885715e0(&rect)`, `0x88569e84(&{0,0}, rect, 0x80)` - a fill; the `0x80` isn't understood |
+
+  **Correction: full paint is `0xf025`, not `0xf024`** - Help paints on `0xf025`, and Torch sends itself
+  `0xf025` right after toggling the light. Signatures checked in the functions themselves:
+  `0x880d8ca8` looks the control up by ID and refuses a null string or zero length (146 call sites);
+  `0x88a0ddc4` finds the window's title control (65); `0x88a0af24` (1044); `0x880e0fce` (1225).
+  M1.2 (552 bytes): the Help table layout with our own `f008` control (Help's ID `0x0008002e`), and on
+  open `set_title("Hello, SDK")`, `set_string(text)`, `set_active_control` - UTF-16 strings in our code.
+  Help's `0xf025` fill is deliberately not copied until its `0x80` argument is understood.
 - **Shell pitfall found while checking addresses:** zsh gives `|` higher precedence than `*`, so
   `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
   `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.

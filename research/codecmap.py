@@ -43,15 +43,15 @@ BLOCKS = ((0x000B00, 0x001000, "vbc (sprd_vbc_switch_arm_ctl)"),
 KIND = {"orr": "SET", "bic": "CLEAR", "and": "MASK", "eor": "TOGGLE"}
 
 
-def disasm(path, off, length, td):
-    """(vaddr, mnemonic) for a slice of the image, disassembled as Thumb-2."""
+def disasm(path, off, length, td, base=BASE):
+    """(vaddr, mnemonic) for a slice of the image, disassembled as Thumb-2 (base: the image's load address)."""
     raw, obj = os.path.join(td, "slice.bin"), os.path.join(td, "slice.o")
     with open(path, "rb") as f:
         f.seek(off)
         open(raw, "wb").write(f.read(length))
     subprocess.run(["llvm-objcopy", "-I", "binary", "-O", "elf32-littlearm", raw, obj], check=True)
     out = subprocess.run(["llvm-objdump", "-D", "--triple=thumbv7a-none-eabi", "--no-show-raw-insn",
-                          "--section=.data", "--adjust-vma=%d" % (BASE + off), obj],
+                          "--section=.data", "--adjust-vma=%d" % (base + off), obj],
                          check=True, capture_output=True, text=True).stdout
     rows = []
     for line in out.splitlines():
