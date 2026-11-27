@@ -3,7 +3,8 @@
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000). It opens a window
  * shaped like the stock Help window (title + text control + Back) and:
  *   - lists every E:\APPS\*.APP (SFS_FindFirstFile / FindNextFile / FindClose),
- *   - the left/middle softkeys ("Select"/"OK") or OK keys run the marked app: reads it, checks header and CRC-32, cleans the D-cache, invalidates the
+ *   - softkeys Next | Open | Back: Next moves the marker, Open (or the centre key) runs the marked app:
+ *     reads it, checks header and CRC-32, cleans the D-cache, invalidates the
  *     I-cache, calls app_main(api, win, text_ctrl), frees it (the text control copies its strings),
  *   - Back returns from an app to the list, and closes the list,
  *   - any other key message is shown as "last key 0x...." (to learn the key IDs for navigation) and is
@@ -11,7 +12,10 @@
  * On hardware (v0, 2026-11-27): with the text control focused, it took every key for scrolling and
  * nothing reached the window; only Back worked, because a *labelled* softkey sends its message to the
  * window whatever has focus. So the left and middle softkeys are labelled, and the text control is no
- * longer focused, so other keys can reach the window.
+ * longer focused. v0.1 on hardware: the softkeys open the app, but the arrows still only scroll (MOCOR
+ * focuses the only control anyway). v0.2 navigates with the softkeys instead: the left one moves the
+ * marker, the middle one opens; each softkey press is also shown as "last key", to confirm which
+ * message is which. (A proper list control is next.)
  * State lives in a heap block passed to MMK_CreateWin as add_data and fetched back with 0x88565866;
  * it is validated (DRAM range, alignment, magic, self pointer) before use. Failures are shown as text.
  *
@@ -49,10 +53,10 @@
 
 #define MSG_OPEN_WINDOW    0xf021u
 #define MSG_FULL_PAINT     0xf025u
-#define MSG_OK_SOFTKEY     0xe001u	/* Torch toggles its light on these two */
-#define MSG_OK_KEY         0xfa16u
-#define MSG_MID_SOFTKEY    0xe004u	/* Torch's other pair; by MOCOR's usual layout the middle */
-#define MSG_MID_KEY        0xfa1bu	/* softkey and the centre key */
+#define MSG_LEFT_SOFTKEY   0xe001u	/* taken to be the left softkey (Torch's first pair) - "Next" */
+#define MSG_LEFT_KEY       0xfa16u
+#define MSG_MID_SOFTKEY    0xe004u	/* taken to be the middle softkey / centre key - "Open" */
+#define MSG_MID_KEY        0xfa1bu
 #define MSG_CANCEL_SOFTKEY 0xe002u
 #define MSG_CANCEL_KEY     0xfa17u
 #define FS_OPEN_READ       0x31u
@@ -64,8 +68,8 @@
 #define TXT_HELLO 0x40000813u
 #define TXT_NONE  0x40000001u
 #define TXT_BACK  0x40000012u
-#define TXT_SELECT 0x40000010u	/* "Select" */
-#define TXT_OK    0x40000cd7u	/* "OK" */
+#define TXT_NEXT  0x40000d48u	/* "Next" */
+#define TXT_OPEN  0x40000cbcu	/* "Open" */
 #define MAX_APP   (512u * 1024)
 #define MAX_APPS  9
 #define NAME_LEN  40
@@ -179,7 +183,7 @@ static void show_list(u32 win_id, struct state *st, int repaint)
 		putw(&m, st->names[i]);
 		put(&m, "\n");
 	}
-	if (st->n) put(&m, "\nSelect or OK: open the marked app.");
+	if (st->n) put(&m, "\nNext: move the marker. Open: run it.");
 	put(&m, "\nBack: close.\n\nOther keys are shown here, to learn their IDs:\n");
 	if (st->keys_seen) {
 		put(&m, "last key ");
@@ -276,8 +280,17 @@ static u32 window_msg(u32 win_id, u32 msg_id, void *param)
 	}
 	if (!st || st->mode != MODE_LIST)
 		return 0;
-	if ((msg_id == MSG_OK_SOFTKEY || msg_id == MSG_OK_KEY ||
-	     msg_id == MSG_MID_SOFTKEY || msg_id == MSG_MID_KEY) && st->n) {
+	if ((msg_id & 0xff00u) == 0xfa00u || (msg_id & 0xff00u) == 0xe000u) {	/* remember every key */
+		st->last_msg = msg_id;
+		st->last_param = (u32)param;
+		st->keys_seen++;
+	}
+	if ((msg_id == MSG_LEFT_SOFTKEY || msg_id == MSG_LEFT_KEY) && st->n) {
+		st->sel = (st->sel + 1) % st->n;
+		show_list(win_id, st, 1);
+		return 1;
+	}
+	if ((msg_id == MSG_MID_SOFTKEY || msg_id == MSG_MID_KEY) && st->n) {
 		st->mode = MODE_APP;
 		st->text.n = 0;
 		if (run_app(win_id, st->names[st->sel], &st->text))
@@ -286,13 +299,9 @@ static u32 window_msg(u32 win_id, u32 msg_id, void *param)
 			stock_send_msg(win_id, MSG_FULL_PAINT, 0);
 		return 1;
 	}
-	/* key-range messages: show them, leave them unhandled */
-	if ((msg_id & 0xff00u) == 0xfa00u || (msg_id & 0xff00u) == 0xe000u) {
-		st->last_msg = msg_id;
-		st->last_param = (u32)param;
-		st->keys_seen++;
+	/* other key-range messages: show them, leave them unhandled */
+	if ((msg_id & 0xff00u) == 0xfa00u || (msg_id & 0xff00u) == 0xe000u)
 		show_list(win_id, st, 1);
-	}
 	return 0;
 }
 
@@ -301,7 +310,7 @@ static const u32 window[] = {
 	0xf002, WIN_ID,
 	0xf021, TXT_HELLO,
 	0xf008, CTRL_TEXT,
-	0xf020, TXT_SELECT, TXT_OK, TXT_BACK,
+	0xf020, TXT_NEXT, TXT_OPEN, TXT_BACK,
 	0xf030,
 };
 
