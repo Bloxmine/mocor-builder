@@ -31,6 +31,18 @@ IMPORT("file_seek") int js_file_seek(int h, s32 off, u32 origin);
 IMPORT("file_size") s32 js_file_size(int h);
 IMPORT("file_close") void js_file_close(int h);
 IMPORT("file_delete") int js_file_delete(const char *name);
+/* v3: a browser has no raw sockets - the simulator's network is off (sdk.js) */
+IMPORT("net_start") int js_net_start(void);
+IMPORT("net_state") int js_net_state(void);
+IMPORT("net_stop") void js_net_stop(void);
+IMPORT("sock_open") int js_sock_open(u32 type);
+IMPORT("sock_connect") int js_sock_connect(int s, u32 ip, u32 port);
+IMPORT("sock_status") int js_sock_status(int s);
+IMPORT("sock_send") int js_sock_send(int s, const void *buf, u32 n);
+IMPORT("sock_recv") int js_sock_recv(int s, void *buf, u32 n);
+IMPORT("sock_sendto") int js_sock_sendto(int s, const void *buf, u32 n, u32 ip, u32 port);
+IMPORT("sock_recvfrom") int js_sock_recvfrom(int s, void *buf, u32 n, u32 *ip, u32 *port);
+IMPORT("sock_close") void js_sock_close(int s);
 
 /* the phone's client rect in portrait (0x885715e0: top = 28, bottom = 320 - 1 - 39) */
 #define CLIENT_L 0
@@ -154,6 +166,17 @@ static const struct sdk_api api = {
 	.file_size = js_file_size,
 	.file_close = js_file_close,
 	.file_delete = js_file_delete,
+	.net_start = js_net_start,
+	.net_state = js_net_state,
+	.net_stop = js_net_stop,
+	.sock_open = js_sock_open,
+	.sock_connect = js_sock_connect,
+	.sock_status = js_sock_status,
+	.sock_send = js_sock_send,
+	.sock_recv = js_sock_recv,
+	.sock_sendto = js_sock_sendto,
+	.sock_recvfrom = js_sock_recvfrom,
+	.sock_close = js_sock_close,
 };
 
 int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);

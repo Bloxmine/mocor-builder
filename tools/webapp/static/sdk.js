@@ -12,7 +12,7 @@
 // Uses el, $, IC, head, api, toast from app.js.
 "use strict";
 
-const SDK_EV = { PAINT: 1, KEY: 2, TIMER: 3, CLOSE: 4 };
+const SDK_EV = { PAINT: 1, KEY: 2, TIMER: 3, CLOSE: 4, NET: 5 };
 const SIM = { W: 240, H: 320, CLIENT: [0, 28, 239, 281] };
 // digits in keypad order 1..9, *, 0, # = 0x08..0x13 (sdk.h)
 const KEYMAP = { ArrowUp: 0x01, ArrowDown: 0x02, ArrowLeft: 0x03, ArrowRight: 0x04, "*": 0x11, "0": 0x12, "#": 0x13,
@@ -106,6 +106,13 @@ class SdkSim {
       file_size(h) { return S.files.size(h); },
       file_close(h) { S.files.close(h); },
       file_delete(p) { return S.files.remove(S.cstr(p)); },
+      // v3: no raw sockets in a browser - data "fails" so apps show their error path
+      net_start() { S.log("net_start: the simulator has no network (test networking on the phone)", "bad");
+        setTimeout(() => { if (S.running) S.event(SDK_EV.NET, 3); }, 300); return 0; },
+      net_state() { return 0; }, net_stop() {},
+      sock_open() { return -1; }, sock_connect() { return -1; }, sock_status() { return -1; },
+      sock_send() { return -1; }, sock_recv() { return -1; }, sock_sendto() { return -1; },
+      sock_recvfrom() { return -1; }, sock_close() {},
     } };
     const { instance } = await WebAssembly.instantiate(bytes, imports);
     this.ex = instance.exports; this.mem = instance.exports.memory; this.running = true;

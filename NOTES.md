@@ -1595,6 +1595,47 @@ PDP activation through Puffin's sequence with the loader's own callback, everyth
 app ends. First a probe app on the phone (needs a SIM with data): activate, resolve a name, connect to a
 plain HTTP server, show the first bytes. TLS later through the firmware's mbedtls, as Puffin does.
 
+### App SDK, M3 step 5: API v3 - network (2026-11-27, built, awaiting hardware)
+
+Remaining pieces found (Puffin's `[socket]` layer and the stock callers as templates):
+
+| What | Address / value | Evidence |
+|---|---|---|
+| `MMIAPIPDP_Deactive(app id)` | `0x880a2d76` | 34 callers; finds the id in a list with a compare function (so any unique id is safe) |
+| `sci_sock_connect(so, addr, len)` | `0x880979fe` | logs "sci_sock_connect start"; Puffin passes len 16 for IPv4 (28 for IPv6, family 3) |
+| `sci_sock_accept` / bind / listen | `0x880979e2` / `0x880979da` / `0x880979de` | Puffin's server path: bind(so, addr, 16) then listen(so, 5) |
+| `sci_sock_socketclose(so)` | `0x88097a9a` | 21 callers |
+| `sci_sock_asyncselect(so, task, events)` | `0x882b6444` | Puffin: `(so, current task, 0xf)` - not used by the SDK |
+| `sci_gethostbyname_ext(name, netid)` → hostent | `0x88097742` | blocks the caller (retries in 1000 ms steps) - not used by the SDK |
+| parse dotted IPv4 (text, &ip) | `0x880976e0` | Puffin |
+| `inet_pton(family, text, dst)` | `0x8827d496` | Puffin fills sockaddr +4 with it |
+| `SO_NBIO` | `0x1014` | 9 `setsockopt` calls, arg 0; the DHCP server's "set socketopt NBIO" |
+| `SO_RXDATA` (getsockopt) | `0x1011` | bytes waiting |
+| sockaddr_in | u16 family 2, u16 port (big-endian), IPv4 (big-endian), 8 zero bytes | Puffin `0x889bb552`; `sendto`/`recvfrom` wrappers add their own length (0x22), so buffers are 0x24 bytes |
+| errno | 35 would block, 36 in progress, 37 already, 56 is connected, 54 reset | BSD numbering; Puffin's checks |
+| PDP info struct | +0 app id, +4 APN, +8 user, +0xc password, +0x10 SIM, +0x1c auth, +0x54 3, +0x5c callback, +0x60 0 (cellular), +0x64 2, +0x68 IP type | Puffin and 6 stock callers (module ids 5, 0x2d at +0); `MMIAPIPDP_Active` checks the APN pointer, the callback and SIM < 2 |
+| callback message ids | 2 activated (cnf+4 = netId, cnf+0x14 = 0 ok), 4 deactivate confirm, 5 deactivated by the network | Puffin's callback and its traces |
+
+**App manager v0.6** (8458 bytes): API v3 = v2 + `net_start / net_state / net_stop` and up to 4 sockets
+(`sock_open` TCP/UDP → `socket(2, type, 0, netId)` + `SO_NBIO`; `sock_connect`; `sock_status` = connect
+again: 0 or "is connected" → 1, already / in progress → 0; `sock_send / recv / sendto / recvfrom`,
+would-block → `SDK_EAGAIN`; `sock_close`). `net_start` tries SIM 0 then 1 with each SIM's default data
+link setting (APN, user, password, auth and IP type from the phone's own settings) and app id `0x5344`;
+the loader's PDP callback turns the result into `SDK_EV_NET` for the app. Sockets are closed and data
+switched off when the app ends (and the sockets when data drops). Checked in the disassembly: the info
+struct (every offset above, callback `pdp_cb`).
+
+**DNS:** `sdk/include/sdk_dns.h` - a non-blocking resolver apps compile in: an A query over UDP to
+8.8.8.8 (retries alternate with 1.1.1.1, 1.5 s apart, 4 tries), polled from the timer; handles CNAME
+chains and name compression. The query builder is `noinline` so its buffer doesn't add to the poll's on
+the UI task's stack.
+
+`sdk/apps/nettest` (API v3): centre key → data on → look up example.com → TCP connect to port 80 → HTTP/1.0
+GET → the first 700 bytes of the reply on screen, every step logged with its time and raw result.
+Checked headless (Node, mock network: query bytes, a CNAME + A answer with compression, connect
+pending then done, a two-part reply then close). The simulator has no network (a browser has no raw
+sockets): `net_start` reports `SDK_NET_FAILED`.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).

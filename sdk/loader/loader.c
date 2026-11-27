@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.5.1 (milestone M3, API v2): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.6 (milestone M3, API v3): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -37,6 +37,12 @@
  *   ms tick (kernel, reads 0x4023000c) 0x80d1dca0
  *   write(h, b, n, &done, 0) 0x8809e298  seek(h, -, s64 off, origin) 0x8809e32a
  *   SFS_CreateDirectory(path) 0x8809d95c  SFS_DeleteFile(path, 0) 0x8809da3e
+ *   network (NOTES.md "Network"; the template is the Puffin browser's [socket] layer):
+ *     link settings: default index(sim, 0) 0x880a9e3c  count(sim) 0x880a9ba2  get(sim, idx) 0x880a3d88
+ *     MMIAPIPDP_Active(&info) 0x880a2ae6   MMIAPIPDP_Deactive(app id) 0x880a2d76
+ *     sci_sock: socket(fam, type, 0, netid) 0x88097972  setsockopt(so, opt, arg) 0x88097a28
+ *       connect(so, addr, len) 0x880979fe  send 0x88097a82  recv 0x88097a62  sendto 0x88097a86
+ *       recvfrom 0x88097a6e  errno(so) 0x88097a9e  close(so) 0x88097a9a   SO_NBIO = 0x1014
  *   open(path, mode, 0, 0) 0x88a078ba  size(h, &n) 0x8809e3e4  read(h, b, n, &got, 0) 0x8809e242
  *   close(h) 0x88a07820   SFS_FindFirstFile(pat, &fd) 0x8809e3e8   SFS_FindNextFile(h, &fd) 0x8809e6e8
  *   SFS_FindClose(h) 0x8809e726   find data: 0x22c bytes, UTF-16 name at +0x1c
@@ -70,6 +76,31 @@ struct mmi_string { const u16 *wstr; u16 len; };
 #define layer_format          ((u32 (*)(const u32 *dev))0x8852311d)
 #define layer_dirty           ((void (*)(const u32 *dev, u32 lo, u32 hi))0x8804965d)
 #define k_ticks               ((u32 (*)(void))0x80d1dca1)
+/* network */
+#define link_default          ((u32 (*)(u32 sim, u32 zero))0x880a9e3d)
+#define link_count            ((u32 (*)(u32 sim))0x880a9ba3)
+#define link_get              ((const u8 *(*)(u32 sim, u32 index))0x880a3d89)
+#define pdp_active            ((u32 (*)(const u32 *info))0x880a2ae7)
+#define pdp_deactive          ((u32 (*)(u32 app_id))0x880a2d77)
+#define so_socket             ((s32 (*)(u32 family, u32 type, u32 proto, u32 netid))0x88097973)
+#define so_setopt             ((s32 (*)(s32 so, u32 name, void *arg))0x88097a29)
+#define so_connect            ((s32 (*)(s32 so, const void *addr, u32 len))0x880979ff)
+#define so_send               ((s32 (*)(s32 so, const void *buf, u32 len, u32 flags))0x88097a83)
+#define so_recv               ((s32 (*)(s32 so, void *buf, u32 len, u32 flags))0x88097a63)
+#define so_sendto             ((s32 (*)(s32 so, const void *buf, u32 len, u32 flags, const void *to))0x88097a87)
+#define so_recvfrom           ((s32 (*)(s32 so, void *buf, u32 len, u32 flags, void *from))0x88097a6f)
+#define so_errno              ((s32 (*)(s32 so))0x88097a9f)
+#define so_close              ((s32 (*)(s32 so))0x88097a9b)
+#define SO_NBIO               0x1014u
+#define AF_INET               2u
+#define PDP_APP_ID            0x5344u	/* our id with the PDP manager (it keeps ids in a list, compared) */
+#define PDP_ACTIVE_CNF        2u	/* callback message ids, as Puffin's callback handles them */
+#define PDP_DEACTIVE_CNF      4u
+#define PDP_DEACTIVE_IND      5u
+#define E_WOULDBLOCK          35
+#define E_INPROGRESS          36
+#define E_ALREADY             37
+#define E_ISCONN              56
 /* timers */
 #define stock_win_timer       ((u32 (*)(u32 win_id, u32 ms, u32 is_period, u32 a, u32 b))0x8853c6a1)
 #define stock_stop_timer      ((u32 (*)(u32 timer_id))0x8853c6df)
@@ -144,6 +175,9 @@ struct state {
 	u32 list_closed;		/* the list window closed while the app window was open */
 	u32 want_close, want_paint, in_paint;
 	u32 files[SDK_MAX_FILES];	/* open files of the app (stock handles), 0 = free */
+	u32 net, net_id;		/* SDK_NET_*, the netId from the PDP manager */
+	s32 socks[SDK_MAX_SOCKS];	/* sci_sock descriptors, -1 = free */
+	u8 sock_addr[SDK_MAX_SOCKS][16];	/* where each TCP socket connects (for sock_status) */
 	u16 names[MAX_APPS][NAME_LEN];
 	struct msg text;		/* error text */
 	u8 fd[FIND_DATA_SIZE];
@@ -408,6 +442,196 @@ static int api_file_delete(const char *name)
 	return fs_delete(path, 0) ? -1 : 0;
 }
 
+/* ---- v3: network ---- */
+
+static void net_event(struct state *st, u32 state);
+
+/* MMIAPIPDP callback (called on the UI task): cnf +0x4 netId, +0xc message, +0x14 result (0 = ok) */
+static void pdp_cb(const u32 *cnf)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	if (!cnf || !st || !st->app || st->net == SDK_NET_OFF) return;
+	if (cnf[3] == PDP_ACTIVE_CNF) {
+		if (cnf[5] == 0) { st->net_id = cnf[1]; net_event(st, SDK_NET_UP); }
+		else net_event(st, SDK_NET_FAILED);
+	} else if (cnf[3] == PDP_DEACTIVE_CNF || cnf[3] == PDP_DEACTIVE_IND) {
+		net_event(st, SDK_NET_OFF);
+	}
+}
+
+static int api_net_start(void)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	u32 info[32], sim, idx, i;
+	const u8 *ls;
+	if (!st || !st->app) return -1;
+	if (st->net == SDK_NET_UP || st->net == SDK_NET_STARTING) return 0;
+	for (sim = 0; sim < 2; sim++) {
+		idx = link_default(sim, 0);
+		if (idx >= link_count(sim)) continue;
+		ls = link_get(sim, idx & 0xff);
+		if (!ls) continue;
+		for (i = 0; i < 32; i++) info[i] = 0;	/* layout as Puffin and the stock callers fill it */
+		info[0] = PDP_APP_ID;
+		info[1] = (u32)(ls + 0xd7);		/* APN */
+		info[2] = (u32)(ls + 0x97);		/* user */
+		info[3] = (u32)(ls + 0xb7);		/* password */
+		info[4] = sim;
+		info[7] = *(const u32 *)(ls + 4);	/* auth type */
+		info[0x54 / 4] = 3;
+		info[0x5c / 4] = (u32)pdp_cb;
+		info[0x60 / 4] = 0;			/* cellular */
+		info[0x64 / 4] = 2;
+		info[0x68 / 4] = *(const u32 *)(ls + 0x174);	/* IP type */
+		st->net = SDK_NET_STARTING;
+		if (pdp_active(info)) return 0;
+		st->net = SDK_NET_OFF;
+	}
+	return -1;
+}
+
+static int api_net_state(void)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	return st ? (int)st->net : SDK_NET_OFF;
+}
+
+static void socks_close_all(struct state *st)
+{
+	u32 k;
+	for (k = 0; k < SDK_MAX_SOCKS; k++)
+		if (st->socks[k] >= 0) { so_close(st->socks[k]); st->socks[k] = -1; }
+}
+
+static void net_down(struct state *st)
+{
+	socks_close_all(st);
+	if (st->net != SDK_NET_OFF) {
+		st->net = SDK_NET_OFF;
+		pdp_deactive(PDP_APP_ID);
+	}
+}
+
+static void api_net_stop(void)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	if (st) net_down(st);
+}
+
+static s32 *sock_of(struct state *st, int h) { return h >= 1 && h <= SDK_MAX_SOCKS && st->socks[h - 1] >= 0 ? &st->socks[h - 1] : 0; }
+
+/* the stock errno, negated; would-block and in-progress both become SDK_EAGAIN */
+static int sock_err(s32 so)
+{
+	s32 e = so_errno(so);
+	if (e == E_WOULDBLOCK || e == E_INPROGRESS || e == 0) return SDK_EAGAIN;
+	return -(int)e;
+}
+
+static void sockaddr_in(u8 *sa, u32 ip, u32 port)	/* BSD sockaddr_in: family, port (BE), address (BE) */
+{
+	u32 i;
+	for (i = 0; i < 16; i++) sa[i] = 0;
+	sa[0] = AF_INET; sa[1] = 0;
+	sa[2] = (u8)(port >> 8); sa[3] = (u8)port;
+	sa[4] = (u8)(ip >> 24); sa[5] = (u8)(ip >> 16); sa[6] = (u8)(ip >> 8); sa[7] = (u8)ip;
+}
+
+static int api_sock_open(u32 type)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 so;
+	u32 k;
+	if (!st || st->net != SDK_NET_UP || (type != SDK_SOCK_TCP && type != SDK_SOCK_UDP)) return -1;
+	for (k = 0; k < SDK_MAX_SOCKS && st->socks[k] >= 0; k++) ;
+	if (k == SDK_MAX_SOCKS) return -1;
+	so = so_socket(AF_INET, type, 0, st->net_id);
+	if (so == -1) return -1;
+	so_setopt(so, SO_NBIO, 0);		/* never block the UI task */
+	st->socks[k] = so;
+	return (int)k + 1;
+}
+
+static int api_sock_connect(int h, u32 ip, u32 port)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0;
+	int e;
+	if (!so) return -1;
+	sockaddr_in(st->sock_addr[h - 1], ip, port);
+	if (so_connect(*so, st->sock_addr[h - 1], 16) == 0) return 0;
+	e = sock_err(*so);
+	return e == SDK_EAGAIN || e == -E_ALREADY ? 0 : e;
+}
+
+/* asking again: connect on a connecting socket says "already"/"in progress", on a connected one
+ * "is connected" (or succeeds) */
+static int api_sock_status(int h)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0;
+	s32 e;
+	if (!so) return -1;
+	if (so_connect(*so, st->sock_addr[h - 1], 16) == 0) return 1;
+	e = so_errno(*so);
+	if (e == E_ISCONN) return 1;
+	if (e == E_ALREADY || e == E_INPROGRESS || e == E_WOULDBLOCK || e == 0) return 0;
+	return -(int)e;
+}
+
+static int api_sock_send(int h, const void *buf, u32 n)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0, r;
+	if (!so || !buf) return -1;
+	r = so_send(*so, buf, n, 0);
+	return r >= 0 ? (int)r : sock_err(*so);
+}
+
+static int api_sock_recv(int h, void *buf, u32 n)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0, r;
+	if (!so || !buf) return -1;
+	r = so_recv(*so, buf, n, 0);
+	return r >= 0 ? (int)r : sock_err(*so);
+}
+
+static int api_sock_sendto(int h, const void *buf, u32 n, u32 ip, u32 port)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0, r;
+	u8 sa[0x24];
+	u32 i;
+	if (!so || !buf) return -1;
+	for (i = 16; i < sizeof(sa); i++) sa[i] = 0;
+	sockaddr_in(sa, ip, port);
+	r = so_sendto(*so, buf, n, 0, sa);
+	return r >= 0 ? (int)r : sock_err(*so);
+}
+
+static int api_sock_recvfrom(int h, void *buf, u32 n, u32 *ip, u32 *port)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0, r;
+	u8 sa[0x24];
+	u32 i;
+	if (!so || !buf) return -1;
+	for (i = 0; i < sizeof(sa); i++) sa[i] = 0;
+	r = so_recvfrom(*so, buf, n, 0, sa);
+	if (r < 0) return sock_err(*so);
+	if (ip) *ip = (u32)sa[4] << 24 | (u32)sa[5] << 16 | (u32)sa[6] << 8 | sa[7];
+	if (port) *port = (u32)sa[2] << 8 | sa[3];
+	return (int)r;
+}
+
+static void api_sock_close(int h)
+{
+	struct state *st = state_of(APP_WIN_ID);
+	s32 *so = st ? sock_of(st, h) : 0;
+	if (so) { so_close(*so); *so = -1; }
+}
+
 static const struct sdk_api api = {
 	.version = SDK_API_VERSION,
 	.size = sizeof(struct sdk_api),
@@ -432,6 +656,17 @@ static const struct sdk_api api = {
 	.file_size = api_file_size,
 	.file_close = api_file_close,
 	.file_delete = api_file_delete,
+	.net_start = api_net_start,
+	.net_state = api_net_state,
+	.net_stop = api_net_stop,
+	.sock_open = api_sock_open,
+	.sock_connect = api_sock_connect,
+	.sock_status = api_sock_status,
+	.sock_send = api_sock_send,
+	.sock_recv = api_sock_recv,
+	.sock_sendto = api_sock_sendto,
+	.sock_recvfrom = api_sock_recvfrom,
+	.sock_close = api_sock_close,
 };
 
 /* ---- the app list ---- */
@@ -544,6 +779,7 @@ static void end_app(struct state *st)
 	st->fn = 0;
 	if (fn) fn(st->ctx, SDK_EV_CLOSE, 0);
 	st->ctx = 0;
+	net_down(st);
 	for (k = 0; k < SDK_MAX_FILES; k++)
 		if (st->files[k]) { fs_close(st->files[k]); st->files[k] = 0; }
 	if (st->app) { k_free(st->app); st->app = 0; }
@@ -571,6 +807,17 @@ static void after_event(struct state *st, u32 win_id)
 	if (st->want_paint && !st->in_paint) {
 		st->want_paint = 0;
 		stock_send_msg(win_id, MSG_FULL_PAINT, 0);
+	}
+}
+
+/* a network state change (from the PDP callback, outside the window handler) */
+static void net_event(struct state *st, u32 state)
+{
+	if (state == SDK_NET_OFF || state == SDK_NET_FAILED) socks_close_all(st);
+	st->net = state;
+	if (st->fn) {
+		st->fn(st->ctx, SDK_EV_NET, state);
+		after_event(st, APP_WIN_ID);
 	}
 }
 
@@ -603,12 +850,14 @@ static u32 list_msg(u32 win_id, u32 msg_id, void *param)
 		return 1;
 	}
 	if (st && !st->app_open && (msg_id == MSG_LEFT_SOFTKEY || msg_id == MSG_MID_SOFTKEY || msg_id == MSG_MID_KEY)) {
-		u32 i = list_get_cur(CTRL_LIST);	/* what the stock Settings list does on these */
+		u32 i = list_get_cur(CTRL_LIST), k;	/* what the stock Settings list does on these */
 		if (i < st->n) {
 			st->sel = i;
 			st->text.n = 0;
 			st->fn = 0;
 			st->want_close = st->want_paint = st->in_paint = 0;
+			st->net = SDK_NET_OFF;
+			for (k = 0; k < SDK_MAX_SOCKS; k++) st->socks[k] = -1;
 			st->app_open = 1;
 			if (load_app(st, st->names[i]) == 0 && st->app_api >= 1)
 				MMK_CreateWin(canvas_window, st);
@@ -760,6 +1009,7 @@ void menu_entry(void)
 		for (i = 0; i < sizeof(*st); i++) p[i] = 0;
 		st->magic = STATE_MAGIC;
 		st->self = st;
+		for (i = 0; i < SDK_MAX_SOCKS; i++) st->socks[i] = -1;
 	}
 	MMK_CreateWin(list_window, st);
 }

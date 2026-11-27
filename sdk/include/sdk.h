@@ -1,4 +1,4 @@
-/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 2.
+/* App SDK for the Nokia 235 4G (TA-1614) stock OS - API version 3.
  *
  * An app is a position-independent blob of Thumb code with a 32-byte header (an .APP file). The loader
  * (sdk/loader/loader.c, the App manager) reads it from the memory card, checks it, opens a window for it
@@ -15,6 +15,8 @@
  *       cleared to black), SDK_EV_KEY, SDK_EV_TIMER and finally SDK_EV_CLOSE (free everything).
  *       Back (the right softkey) always closes the app. text_ctrl_id is 0.
  *   v2  as v1, plus ticks, text width, pixel blits and files in the app's own folder on the card.
+ *   v3  as v2, plus the network: mobile data on/off and non-blocking TCP/UDP sockets (see below and
+ *       sdk_dns.h for name lookups).
  *
  * Rules for app code:
  *   - compile with -fropi (read-only position independence): code and constant data are addressed
@@ -35,7 +37,7 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define SDK_API_VERSION 2
+#define SDK_API_VERSION 3
 
 typedef int s32;
 
@@ -48,6 +50,7 @@ enum {
 	SDK_EV_KEY = 2,			/* arg: see SDK_KEY_* below */
 	SDK_EV_TIMER = 3,		/* arg 0: the timer started with api->timer fired */
 	SDK_EV_CLOSE = 4,		/* arg 0: the window is closing; free what you allocated, return */
+	SDK_EV_NET = 5,			/* v3, arg: the new SDK_NET_* state after api->net_start / a drop */
 };
 typedef int (*sdk_handler)(void *ctx, u32 event, u32 arg);
 
@@ -113,7 +116,30 @@ struct sdk_api {
 	s32 (*file_size)(int h);			/* -1 on error */
 	void (*file_close)(int h);
 	int (*file_delete)(const char *name);		/* 0 = ok */
+	/* ---- v3 (api_version >= 3): network ----
+	 * Mobile data is switched on with the phone's own data settings (APN) for the first SIM that works;
+	 * SDK_EV_NET reports the result. Sockets never block: a call that would wait returns SDK_EAGAIN -
+	 * poll again from the timer. IPv4 addresses are u32 a.b.c.d = a << 24 | b << 16 | c << 8 | d.
+	 * Errors are negative errno values of the phone's TCP/IP stack (BSD numbering). The loader closes
+	 * the app's sockets and switches data off when the app ends. */
+	int (*net_start)(void);				/* 0: starting (SDK_EV_NET follows) or already up */
+	int (*net_state)(void);				/* SDK_NET_* */
+	void (*net_stop)(void);
+	int (*sock_open)(u32 type);			/* SDK_SOCK_TCP / SDK_SOCK_UDP -> handle > 0, or < 0 */
+	int (*sock_connect)(int s, u32 ip, u32 port);	/* TCP: starts connecting; 0 or < 0 */
+	int (*sock_status)(int s);			/* TCP: 1 connected, 0 still connecting, < 0 failed */
+	int (*sock_send)(int s, const void *buf, u32 n);	/* bytes queued, SDK_EAGAIN, or < 0 */
+	int (*sock_recv)(int s, void *buf, u32 n);	/* bytes, 0 = closed by the peer, SDK_EAGAIN, < 0 */
+	int (*sock_sendto)(int s, const void *buf, u32 n, u32 ip, u32 port);	/* UDP */
+	int (*sock_recvfrom)(int s, void *buf, u32 n, u32 *ip, u32 *port);	/* UDP; ip/port may be 0 */
+	void (*sock_close)(int s);
 };
+
+enum { SDK_NET_OFF = 0, SDK_NET_STARTING = 1, SDK_NET_UP = 2, SDK_NET_FAILED = 3 };
+enum { SDK_SOCK_TCP = 1, SDK_SOCK_UDP = 2 };
+#define SDK_EAGAIN (-35)			/* EWOULDBLOCK: nothing to do yet, try again later */
+#define SDK_MAX_SOCKS 4
+#define SDK_IP(a, b, c, d) ((u32)(a) << 24 | (u32)(b) << 16 | (u32)(c) << 8 | (u32)(d))
 
 #define SDK_NO_KEY 0x10000u
 #define SDK_MAX_FILES 4
@@ -130,7 +156,7 @@ int app_main(const struct sdk_api *api, u32 win_id, u32 text_ctrl_id);
 struct sdk_app_header {
 	u32 magic;
 	u16 header_size;		/* 32 */
-	u16 api_version;		/* the API the app uses: 0, 1 or 2 (from its app.json) */
+	u16 api_version;		/* the API the app uses: 0-3 (from its app.json) */
 	u32 code_size;			/* bytes of code after the header */
 	u32 entry;			/* offset of app_main in the code, Thumb bit set */
 	u32 crc32;			/* of the code (IEEE, as zlib.crc32) */
