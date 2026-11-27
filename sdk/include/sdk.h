@@ -48,8 +48,8 @@ enum {
 typedef int (*sdk_handler)(void *ctx, u32 event, u32 arg);
 
 /* SDK_EV_KEY arg: (raw message << 16) | (kind << 8) | code. The raw message is the phone's own key
- * message: 0xfa00 | code for a key press. Kinds 1-3 are inferred from the firmware's message ranges
- * (0xfb.., 0xfc.., 0xfd..) and still to be confirmed on the phone. The left and middle softkeys may also
+ * message: 0xfa00 | code for a key press, 0xfb00 | code for its release (seen on the phone). Kinds 2-3
+ * are inferred from the firmware's message ranges (0xfc.., 0xfd..) and still to be confirmed. The left and middle softkeys may also
  * arrive as 0xe001 / 0xe004; the loader reports those as SDK_KEY_OK / SDK_KEY_CENTRE presses. */
 #define SDK_KEY_CODE(arg) ((arg) & 0xffu)
 #define SDK_KEY_KIND(arg) ((arg) >> 8 & 0xffu)

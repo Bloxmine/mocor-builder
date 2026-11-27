@@ -1418,7 +1418,7 @@ reads "Apps". Write it with `flashtest/step4_theme.sh sdk-apps`; undo with
 after `BSL_REP_VER`, before the loader ran, so nothing was written; a retry worked. The main menu shows the
 orange Apps icon, and the App manager's menu works (user: "the icon shows up and the menu works properly").
 
-### App SDK, M3 step 3: API v1 - events, drawing, timers (2026-11-27, built, awaiting hardware)
+### App SDK, M3 step 3: API v1 - events, drawing, timers (2026-11-27, drawing/keys/timer verified; repaint fix awaiting hardware)
 
 Found offline in a full Thumb disassembly of the MMI image (`llvm-objdump` over `11_mmi_app.bin` at
 `0x88000000`, ~5 M lines, kept out of the repo).
@@ -1428,8 +1428,8 @@ Found offline in a full Thumb disassembly of the MMI image (`llvm-objdump` over 
 `0x880fff78` (an on-screen keypad: control ids `0x150032 + n` → key messages) fixes the digits: buttons
 0-9 → `0xfa08`-`0xfa11`, then `*` `0xfa12`, `#` `0xfa13`, then `0xfa01`-`0xfa04` (up, down, left, right - order
 by MOCOR convention, not proven), the middle softkey `0xe004` and cancel `0xfa17`. The same codes appear
-with `0xfb`, `0xfc` (`0xfb08`-`0xfb13`, `0xfc08`-`0xfc13`) and `0xfd` - taken to be release, long press and
-repeat; the demo app shows the raw message to confirm.
+with `0xfb`, `0xfc` (`0xfb08`-`0xfb13`, `0xfc08`-`0xfc13`) and `0xfd` - release (confirmed on hardware), and
+probably long press and repeat; the demo app shows the raw message to confirm.
 
 **Timers** (code next to the `mmk_timer.c` strings, `0x8853c4xx`-`0x8853c7xx`):
 
@@ -1484,6 +1484,17 @@ no controls, so every key reaches it - instead of the text window, and keeps the
 
 `sdk/apps/demo` (v1, 1675 bytes): a square moved by the arrows, 0-9 colours, a timer bar (10 Hz), `#`
 pauses the timer, `*` closes via `api->close()`, and the last key's raw message, code and kind on screen.
+
+**On hardware (v0.4, 2026-11-27):** DEMO opened in the canvas window and showed its three text lines,
+the square and the timer bar - so **text drawing (style, state `0x3015`, dir -1), fill, the client rect
+and the v1 window all work**. The counters reached "Keys 20 ticks 163": **keys and the timer reach the
+app** (window timer + `0xf020`, re-armed each tick). Last key `0xfb16` code 22 kind 1 - the left softkey's
+**release**, which confirms `0xfb..` = key release. But the screen only changed when MOCOR repainted by
+itself (softkey presses), so nothing seemed to move: **`0x88a0dd94` is not a general repaint** - it calls
+`0x880eb3be` (3 callers in all) only when a global mode flag (`0x884c2f90`) allows it; the one stock timer
+callback that uses it was a special case. Back closed the app.
+**v0.4.1:** `redraw()` sets a flag, and after the app's handler returns the loader sends the window
+`0xf025` itself (`send_msg` `0x88535864`), as Torch does - the path App manager v0.2 used on hardware.
 
 ## Open questions
 

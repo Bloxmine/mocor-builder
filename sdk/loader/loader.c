@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.4 (milestone M3): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.4.1 (milestone M3): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -24,7 +24,7 @@
  * Stock functions (firmware of the Nokia 235 4G TA-1614; NOTES.md "App SDK"), Thumb unless noted:
  *   MMK_CreateWin(table, add) 0x885644e0   MMK_CloseWin(win) 0x880e75ae   get_add_data(win) 0x88565866
  *   set_active_ctrl(win, ctrl) 0x88a0af24  set_title(win, w, len, f) 0x88a0ddc4
- *   set_text(ctrl, w, len, upd) 0x880d8ca8  repaint focused window() 0x88a0dd94
+ *   set_text(ctrl, w, len, upd) 0x880d8ca8  send_msg(win, msg, param) 0x88535864
  *   list: set_max(ctrl, max, dyn) 0x880df5dc  set_cur(ctrl, i) 0x880da9d4  get_cur(ctrl) 0x880dfa3e
  *         append_str(w, len, user, skl, [skm, skr, ctrl, style]) 0x8831c3c4
  *   drawing (LCD dev = {0, 0}): fill_rect(dev, rect by value, rgb565) 0x88569e84
@@ -46,7 +46,7 @@ typedef int s32;
 #define stock_set_active_ctrl ((u32 (*)(u32 win_id, u32 ctrl_id))0x88a0af25)
 #define stock_set_title       ((u32 (*)(u32 win_id, const u16 *wstr, u16 len, u32 flush))0x88a0ddc5)
 #define stock_set_text        ((u32 (*)(u32 ctrl_id, const u16 *wstr, u16 len, u32 update))0x880d8ca9)
-#define stock_repaint         ((u32 (*)(void))0x88a0dd95)
+#define stock_send_msg        ((u32 (*)(u32 win_id, u32 msg, void *param))0x88535865)
 /* list control (stock Settings lists 0x880c3456 and the string helper's callers) */
 #define list_set_max          ((u32 (*)(u32 ctrl_id, u32 max, u32 is_dynamic))0x880df5dd)
 #define list_set_cur          ((u32 (*)(u32 ctrl_id, u32 index))0x880da9d5)
@@ -125,7 +125,7 @@ struct state {
 	u32 timer_id, timer_ms;
 	u32 app_open;			/* the app window exists */
 	u32 list_closed;		/* the list window closed while the app window was open */
-	u32 want_close, in_paint;
+	u32 want_close, want_paint, in_paint;
 	u16 names[MAX_APPS][NAME_LEN];
 	struct msg text;		/* error text */
 	u8 fd[FIND_DATA_SIZE];
@@ -187,10 +187,12 @@ static void api_set_handler(sdk_handler fn, void *ctx)
 	st->ctx = ctx;
 }
 
+/* a full paint is sent once the app's event handler has returned (see after_event). Not
+ * 0x88a0dd94: that one repaints only in one global mode (it did nothing on the phone). */
 static void api_redraw(void)
 {
 	struct state *st = state_of(APP_WIN_ID);
-	if (st && !st->in_paint) stock_repaint();
+	if (st && !st->in_paint) st->want_paint = 1;
 }
 
 static void api_client(struct sdk_rect *r) { if (r) stock_client_rect(r); }
@@ -375,13 +377,19 @@ static void app_gone(struct state *st)
 	if (st->list_closed) state_free(st);
 }
 
-/* after every call into a v1 app: honour api->close() */
+/* after every call into a v1 app: honour api->close(), then api->redraw() - by sending the window
+ * a full paint, as Torch does after changing its screen (and App manager v0.2 did, on hardware) */
 static void after_event(struct state *st, u32 win_id)
 {
 	if (st->want_close) {
-		st->want_close = 0;
+		st->want_close = st->want_paint = 0;
 		app_gone(st);
 		MMK_CloseWin(win_id);
+		return;
+	}
+	if (st->want_paint && !st->in_paint) {
+		st->want_paint = 0;
+		stock_send_msg(win_id, MSG_FULL_PAINT, 0);
 	}
 }
 
@@ -419,7 +427,7 @@ static u32 list_msg(u32 win_id, u32 msg_id, void *param)
 			st->sel = i;
 			st->text.n = 0;
 			st->fn = 0;
-			st->want_close = st->in_paint = 0;
+			st->want_close = st->want_paint = st->in_paint = 0;
 			st->app_open = 1;
 			if (load_app(st, st->names[i]) == 0 && st->app_api >= 1)
 				MMK_CreateWin(canvas_window, st);
@@ -501,6 +509,7 @@ static u32 canvas_msg(u32 win_id, u32 msg_id, void *param)
 			st->timer_id = stock_win_timer(win_id, st->timer_ms, 0, 0, 0) & 0xff;
 		if (st->fn) {
 			st->in_paint = 1;
+			st->want_paint = 0;
 			st->fn(st->ctx, SDK_EV_PAINT, 0);
 			st->in_paint = 0;
 			after_event(st, win_id);
