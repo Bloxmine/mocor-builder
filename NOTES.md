@@ -1697,6 +1697,26 @@ the handshake"). API v4 is verified on the phone (encrypted; certificates still 
 `sdk/apps/nettest` (now API v4) runs the plain HTTP fetch and then the same over TLS on port 443, logging
 the handshake time. Checked headless (Node, mock network and TLS).
 
+## Stock app mods: the calendar (2026-11-27, research)
+
+User's wish: a calendar with tags, colours, list / week / day views (the stock one shows only a month).
+
+- It is MOCOR's standard calendar + schedule module (`mmicalendar_main.c`, `mmischedule.c`,
+  `mmivcalendar.c`), window module **0x16** (text module 0x16 = `extracted/resources/module_22`).
+- **Views already in the code** (strings of text module 0x16): "Weekly", "Monthly", "Daily", "Week",
+  "All schedules", "View schedules", "Go to date", "Lunar details", "Classification:", repeat modes
+  (daily / weekly / monthly / yearly), reminders (at start, 5 / 15 min, 1 h, 1 day, 1 week), deadlines.
+  Window-id names also list `MMICALENDAR_WEEKLY_WIN_ID`, `MMICALENDAR_DAILY_WIN_ID`, `MMISCH_VIEW_ALL_WIN_ID`,
+  `MMISCH_EDIT_ICON_WIN_ID` (an icon per event).
+- Window tables found in module 0x16: `0x88630010` "Go to date" (0x16001c, date picker `f00f`),
+  `0x88630044` "Lunar details" (0x16003c), `0x883fa0c0` **"All schedules"** (0x160028, list `0x1600a3`,
+  handler `0x8808729a`). (The two tables titled "Calendar", 0x16003a / 0x16003e, are other windows that
+  reuse that text.) The window-id name table at `0x883fe630` is one list across several modules, so a
+  name's position is not its id.
+- Events are stored as **alarm-service records** ("[MMIsch]OpenRecord ... alarm record"), so reminders
+  ring through the alarm service. Not yet found: the record layout and the read / add / delete calls.
+- Tags and colours do not exist in the stock data; they need storage of their own.
+
 ## Open questions
 
 - Decode `SJPG` (3 wallpapers). Work out the remaining `sfon` record-header fields (vertical metrics?).
