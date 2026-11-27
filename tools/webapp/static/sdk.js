@@ -166,11 +166,14 @@ class SdkSim {
   }
 
   // ---- drawing the window ----
+  // status bar (0..27) + softkey bar (282..319). v1/v2 apps have no title bar (the loader's canvas window
+  // has none, because on the phone the title is drawn over the client rect's top); v0 apps get one,
+  // over the top of the client area, as on the phone.
   chrome() {
     const g = this.g;
     g.fillStyle = "#101418"; g.fillRect(0, 0, SIM.W, SIM.CLIENT[1]);
     g.fillStyle = "#e8eef6"; g.font = "15px PhoneUI, sans-serif"; g.textBaseline = "middle";
-    g.fillText(this.title || "", 6, SIM.CLIENT[1] / 2);
+    g.textAlign = "right"; g.fillText(new Date().toTimeString().slice(0, 5), SIM.W - 6, SIM.CLIENT[1] / 2); g.textAlign = "left";
     g.fillStyle = "#000"; g.fillRect(0, SIM.CLIENT[3] + 1, SIM.W, SIM.H - SIM.CLIENT[3] - 1);
     g.fillStyle = "#e8eef6"; g.textAlign = "right";
     g.fillText(this.running ? "Back" : "", SIM.W - 8, (SIM.CLIENT[3] + 1 + SIM.H) / 2);
@@ -186,7 +189,11 @@ class SdkSim {
       return;
     }
     if (this.app.api >= 1) this.event(SDK_EV.PAINT, 0);
-    else { g.fillStyle = "#fff"; g.font = "16px PhoneUI, sans-serif"; g.textBaseline = "top"; this.wrap(this.text, l + 6, t + 6, r - l - 12); }
+    else {
+      g.fillStyle = "#1d2733"; g.fillRect(l, t, r - l + 1, 24);
+      g.fillStyle = "#e8eef6"; g.font = "16px PhoneUI, sans-serif"; g.textBaseline = "top"; g.fillText(this.title || "", l + 6, t + 4);
+      g.fillStyle = "#fff"; this.wrap(this.text, l + 6, t + 30, r - l - 12);
+    }
   }
   wrap(s, x, y, w) {
     const g = this.g;
@@ -283,6 +290,6 @@ async function renderApps(c) {
       el("div", { class: "sdk-list" }, apps.length ? apps.map(card) : el("p", {}, "No apps in sdk/apps."), src),
       el("div", { class: "sdk-run" }, phone,
         el("h3", {}, IC("information"), "Log"), logBox,
-        el("p", { class: "hint" }, "Simulator differences: the title bar and softkey bar are drawn approximately; text is the phone's own font but rendered by the browser; key auto-repeat is sent as 0xfd.. (not yet confirmed on the phone). An app crash here is an error message - on the phone it restarts the phone."))));
+        el("p", { class: "hint" }, "Simulator differences: the status bar and softkey bar are drawn approximately; text is the phone's own font but rendered by the browser; key auto-repeat is sent as 0xfd.. (not yet confirmed on the phone). An app crash here is an error message - on the phone it restarts the phone."))));
 }
 window.renderApps = renderApps;

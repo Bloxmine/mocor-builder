@@ -8,7 +8,8 @@
  * Which window an app gets depends on the API version in its header (sdk/apps/NAME/app.json, "api"):
  *   v0  a text window (title, a scrolling text control, Back). The app fills it in app_main and returns;
  *       the loader frees the code right away. Only the v0 part of the table may be used.
- *   v1  a canvas window (title, Back, no controls), so the app gets every key. app_main registers an
+ *   v1  a canvas window (no title bar, Back, no controls), so the app gets every key and the whole
+ *       client area (api->client: 240 x 254 below the status bar; set_title has no visible effect). app_main registers an
  *       event handler with api->set_handler and returns 0; the code stays loaded until the window
  *       closes. The loader then calls the handler with SDK_EV_PAINT (draw now: the client area has been
  *       cleared to black), SDK_EV_KEY, SDK_EV_TIMER and finally SDK_EV_CLOSE (free everything).

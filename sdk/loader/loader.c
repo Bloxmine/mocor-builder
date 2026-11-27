@@ -1,4 +1,4 @@
-/* App SDK loader / App manager v0.5 (milestone M3, API v2): lists and runs app packages from the memory card.
+/* App SDK loader / App manager v0.5.1 (milestone M3, API v2): lists and runs app packages from the memory card.
  *
  * Reached from a main-menu entry (the row's handler points at menu_entry, 0x88c00000).
  *   List window ("Apps", Torch's window id): a stock list control (type 3, item style 6) filled with
@@ -577,7 +577,7 @@ static void after_event(struct state *st, u32 win_id)
 /* ---- the windows ---- */
 
 static const u32 text_window[13];	/* defined below */
-static const u32 canvas_window[11];
+static const u32 canvas_window[9];
 
 static u32 list_msg(u32 win_id, u32 msg_id, void *param)
 {
@@ -738,11 +738,13 @@ static const u32 text_window[] = {
 	0xf030,
 };
 
-/* a v1 app: same id, no controls - keys reach the handler, the app draws */
+/* a v1/v2 app: same id, no controls - keys reach the handler, the app draws. No title either: on the
+ * phone the title bar is drawn over the top ~24 px of the client rect after the app paints (DEMO's first
+ * line and Catch's score bar were hidden), so the app gets the whole client rect and draws its own
+ * header. set_title finds no title control and does nothing (0x88a0ddc4 checks for it). */
 static const u32 canvas_window[] = {
 	0xf001, (u32)canvas_msg,
 	0xf002, APP_WIN_ID,
-	0xf021, TXT_HELLO,
 	0xf020, TXT_NONE, TXT_NONE, TXT_BACK,
 	0xf030,
 };

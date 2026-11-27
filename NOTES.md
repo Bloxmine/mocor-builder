@@ -1543,6 +1543,15 @@ to be **`*` = `0x11`, 0 = `0x12`, # = `0x13`** (to confirm with DEMO, which show
 "buttons 0-9 → `0xfa08`-`0xfa11`" reading assumed the wrong button order. `sdk.h` now has `SDK_KEY_1`,
 `SDK_KEY_STAR` = 0x11, `SDK_KEY_0` = 0x12 and `sdk_key_digit()`; DEMO, Catch and the simulator use them.
 
+**The title bar covers the top of the client rect (hardware, 2026-11-27):** Catch's score bar (client
+top + 0..23) was invisible on the phone, and DEMO's first line (top + 4) had been missing too (only its
+lines at +26 and +48 were reported). The client rect from `0x885715e0` starts right under the status bar
+(y = 28); the window's title control is painted over its top after the app's full paint. **v0.5.1:** the
+canvas window has no `f021` title entry any more, so the app owns the whole client rect (240 x 254) and
+draws its own header; `set_title` (`0x88a0ddc4`) finds no title control and returns 0. The simulator had
+put the title in the status bar, which hid the problem; it now draws v0 titles over the client area as
+the phone does, and none for v1/v2.
+
 `sdk/apps/catch` (API v2): catch falling coins with a paddle; sprites made at start and drawn with `blit`
 (magenta = transparent), movement timed with `ticks`, centred text with `text_width`, best score in
 `best.dat`. The headless run found a lives underflow (two coins missed in one frame), fixed.
