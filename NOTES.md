@@ -1370,7 +1370,7 @@ bounds-checked UTF-16 text builder (never writes past cap - 1, always NUL-termin
 `sdk.h` documents the rule and asks for small stack frames (apps run on the UI task's stack).
 **After the fix, on hardware:** INFO runs ("It works").
 
-### App SDK, M3 step 2: the stock list control, and the menu icon (2026-11-27, built, awaiting hardware)
+### App SDK, M3 step 2: the stock list control, and the menu icon (2026-11-27, verified on hardware)
 
 **List control** (from the Settings lists and the list code around them; Thumb addresses without the bit):
 
@@ -1413,6 +1413,10 @@ The phone's last theme readback (`flashtest/rb_step4_theme.bin`) equals the `s40
 build. `themes/sdk-apps/build` = wall-e + its font + sdk-apps: 56 blocks, 0 decode failures, string 4537
 reads "Apps". Write it with `flashtest/step4_theme.sh sdk-apps`; undo with
 `flashtest/step4_theme.sh s40-wall-e-into-the-starry-night`.
+
+**On hardware (2026-11-27):** the first theme write failed with `usb_recv failed: LIBUSB_ERROR_IO` right
+after `BSL_REP_VER`, before the loader ran, so nothing was written; a retry worked. The main menu shows the
+orange Apps icon, and the App manager's menu works (user: "the icon shows up and the menu works properly").
 
 ## Open questions
 
