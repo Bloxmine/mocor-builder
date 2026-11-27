@@ -1022,6 +1022,23 @@ could see. What stands is narrower: bits `0x40` / `0x80` are not audio. Also exp
    ⏳ mocor recovery v0.5.1 adds **Advanced › Analog codec dump** (read only): `0x40608700`-`77c`,
    `0x40608800`-`83c`, `0x40608c00`-`c14`, 16-bit, through a new bounded `adi_read_to()` (the existing
    `adi_read()` waits forever). Gives the cold, codec-off state to compare against the sequence.
+   ✅ **On hardware (2026-11-27), from cold, codec off, `Timeouts: 0`:**
+
+   | Register | Value | Reading |
+   |---|---|---|
+   | `0x40608700`-`0x4060877c` | all `0000` | analog codec bank |
+   | `0x40608800`-`0x4060883c` | all `0000` | second codec bank |
+   | `0x40608c00` | `a003` | |
+   | `0x40608c04` | **`2720`** | **the PMIC's own part number** - a chip-ID register; confirms SC2720 and the ADI reads |
+   | `0x40608c08` | `4306` | bit `0x10` (codec power) **0** ✓; bit `0x200` **1** ✓ (recovery's fpdoom backlight init sets it); bits `0x40`/`0x80` 0; also set: `0x2`, `0x4`, `0x100`, `0x4000` |
+   | `0x40608c0c` | `0000` | bits `0x3` (`0x80a321f2`) off |
+   | `0x40608c10` | `88c7` | bit `0x80` **1** ✓ (the same backlight init: `adi_or(0x40608c10, 0x80)`) |
+   | `0x40608c14` | `0000` | reset-pulse bits `0x3100` idle |
+
+   Every prediction about `0x40608c08` / `0x40608c10` made from the firmware and from recovery's own
+   code holds. The all-zero codec banks are ambiguous: either every codec register resets to 0, or the
+   banks sit behind the codec power bit (`0x40608c08` bit `0x10`, `PWR_S` step 0) and read 0 while it
+   is off. Setting that one bit, re-reading, and clearing it would tell them apart.
 4. Then a square wave out of the speaker. Read and log every register before writing any of them, and
    do not write a bit whose owner is unidentified: on this chip the same analog-die block holds the
    backlight, the regulators, an RF path and the watchdog's enable.
