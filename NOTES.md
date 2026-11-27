@@ -1595,7 +1595,7 @@ PDP activation through Puffin's sequence with the loader's own callback, everyth
 app ends. First a probe app on the phone (needs a SIM with data): activate, resolve a name, connect to a
 plain HTTP server, show the first bytes. TLS later through the firmware's mbedtls, as Puffin does.
 
-### App SDK, M3 step 5: API v3 - network (2026-11-27, built, awaiting hardware)
+### App SDK, M3 step 5: API v3 - network (2026-11-27, verified on hardware)
 
 Remaining pieces found (Puffin's `[socket]` layer and the stock callers as templates):
 
@@ -1637,6 +1637,12 @@ tests for -1), and the loader took any negative value for a free slot, so every 
 said "no such socket". **v0.6.1:** only -1 means free; `sock_open` returns -2 (data not up), -3 (all in
 use), -4 (the stack refused); `sdk_dns_start` passes the failing call's code through. (Puffin's netId:
 confirmed as the callback's +4, `0x889bc3ee`.)
+
+**v0.6.1 on hardware (2026-11-27): the whole path works.** data on 0.0 s → DNS answer 0.1 s (example.com =
+104.20.23.154, over UDP to 8.8.8.8) → TCP socket, connect, connected and 63 bytes sent 0.2 s → first data
+0.3 s → closed after 888 bytes at 0.7 s; the screen showed `HTTP/1.1 200 OK`, `Server: cloudflare` and the
+other headers. **API v3 is verified on the phone:** mobile data from the SIM's own settings, UDP
+(sendto/recvfrom), TCP (connect/status/send/recv/close), the non-blocking design, `sdk_dns.h`.
 
 `sdk/apps/nettest` (API v3): centre key → data on → look up example.com → TCP connect to port 80 → HTTP/1.0
 GET → the first 700 bytes of the reply on screen, every step logged with its time and raw result.
