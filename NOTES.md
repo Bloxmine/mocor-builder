@@ -1224,6 +1224,27 @@ Tools: `research/litpool.py --check-base --base 0x88000000` on the MMI image.
   empty pages now use the same factory format, and the undo writes the factory-blank block back.
   Re-checked on the real reads: block 330 holds the boot-chain test version, 366/367 the originals;
   each undo image equals the phone's block byte for byte, data and spare.
+- ✅ **On hardware (2026-11-27): HELLO opened from the menu.** (Air Strike had been hidden via NV by the
+  user, so it was shown again with `stepN2_nv_menu.sh --add 0x1c`.) This proves three things at once:
+  **code appended after the MMI image is paged in and runs** (the 16 MiB window really maps the whole
+  partition), `MMK_CreateWin` and the window-table format are right, and a menu row can launch our code.
+  Two problems, both from the handler answering "not handled" to everything: the background wasn't
+  painted (the menu icons stayed visible), and nothing closed the window.
+- **M1.1: close on cancel.** Torch's handler (`0x889cfbf4`) decoded case by case:
+
+  | Message | Torch does | Likely meaning |
+  |---|---|---|
+  | `0xf021` | resets state, `0x88a0dd94` | open window |
+  | `0xf024` | `0x88a0dd94` | full paint |
+  | `0xf022` | returns handled | focus |
+  | `0xe001`, `0xfa16` | toggles the light | OK (softkey control / key) |
+  | `0xe002`, `0xfa17` | **`MMK_CloseWin(win_id)`** (`0x880e75ae`, call at `0x889cfc88`) | **cancel** |
+  | `0xe004`, `0xfa1b` | `0x889cfbcc(2)` | ? |
+
+  `MMK_CloseWin` = `0x880e75ae` is now confirmed by use in a real handler. M1.1 does the same on
+  `0xe002` / `0xfa17` (100 bytes). `0x88a0dd94` is not a background painter (it fetches the focused
+  window and calls `0x880eb3be(handle, 1)`, an update request), so painting is still open.
+  `tools/build_sdk_m1.py --app-only` + `flashtest/stepA3_update_app.sh` rewrite block 413 only.
 - **Shell pitfall found while checking addresses:** zsh gives `|` higher precedence than `*`, so
   `$((0xf2000000 | 413 * 64))` is a different address in zsh than in bash. The scripts use
   `$((0xf2000000 | (413 * 64)))`, verified identical in both shells and against `stepU_undo_mmi.sh`.

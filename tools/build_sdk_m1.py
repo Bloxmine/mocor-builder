@@ -25,6 +25,7 @@ Safety:
     factory format, and the undo writes the factory-blank block back exactly.
 
 usage: python3 -I tools/build_sdk_m1.py [--check]      (--check: verify inputs, write nothing)
+       python3 -I tools/build_sdk_m1.py --app-only     (just the app block, after stepA2 has run once)
 """
 import os, struct, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -107,6 +108,12 @@ def main():
     os.makedirs(SDK, exist_ok=True)
     img, entry = build_app()
     print("app: %d bytes at %#x, menu handler -> %#x" % (len(img), APP_ADDR, entry))
+    if "--app-only" in sys.argv:
+        # the menu already points at APP_ADDR (stepA2); only the app's own block changes. The entry must
+        # stay where the menu points, which build_app() asserts.
+        open(os.path.join(SDK, "new_413.bin"), "wb").write(app_block(img))
+        print("wrote %s/new_413.bin (app only; the menu patch is unchanged)" % SDK)
+        return
 
     cur413 = open(os.path.join(SDK, "cur_413.bin"), "rb").read()
     if cur413 == FACTORY_BLANK:
