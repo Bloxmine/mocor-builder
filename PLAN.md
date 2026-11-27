@@ -2,6 +2,61 @@
 
 Written 2026-11-25, after the first analysis session. See [NOTES.md](NOTES.md) for the technical findings this builds on.
 
+# Goal (2026-11-27): an app SDK for the stock phone OS
+
+**The end goal is to keep the stock MOCOR / Series 30+ system - calls, SMS, its working drivers - and
+make it extensible: an SDK to write new apps and add them to the phone.** That is Route B in NOTES.md
+("Custom OS / custom programs"). A bare-metal OS (Route A) can't make calls, so it is not the goal;
+the codec bring-up work done for Route A is parked (NOTES.md, "The whole state machine, simulated").
+
+## What is already in place
+
+| Need | Status |
+|---|---|
+| Run modified MMI code | ✅ boot chain open; patched MMI images boot (hardware-verified) |
+| A place to launch an app from | ✅ every main-menu row is `{menu_id, text_id, icon, icon2, handler, 0}` (`tools/mmi_menu.py`); pointing a row's `handler` at our code is a one-word patch in a table this project already patches on hardware |
+| Show/hide/reorder menu entries | ✅ via NV (`tools/nv_menu.py`) |
+| Load files from the memory card | ✅ in our own code (recovery); in the stock OS: its own file API, to locate |
+| An existing app engine to target | ✗ none (no MRP/Java/Lua). The MMI is MOCOR's MMK applet framework (`mmk_app.c`, `mmk_applet.c`, `mmk_window.c`, `mmk_msg.c`, `mmk_timer.c`, `mmi_applet_table.c`) on ThreadX |
+| Recovery if a patch crashes the MMI | ✅ download mode is in the boot ROM; restore the block |
+
+## Shape of the SDK
+
+1. **A loader inside the stock MMI.** A small Thumb routine patched into the MMI image and reached from a
+   main-menu row's `handler`. It reads `APPS/<name>.BIN` from the memory card into RAM with the stock
+   file API, then calls the app's entry with a pointer to an API table.
+2. **An API table** of stock-OS functions: windows (create / close / redraw), drawing (text, rectangles,
+   images), key and timer messages, memory, files, sound playback - the MMK/GUI functions the stock apps
+   use. The firmware is statically linked with no import table, so the addresses are found once per
+   firmware version (assert strings name 856 source files) and shipped as a table. **Apps never see raw
+   addresses**: the SDK's ABI is the table's layout, so an app built once runs on any firmware version
+   that has a table.
+3. **The SDK proper**: a C header for the API, a linker script and start file, a build script that
+   produces `.BIN` apps, examples, and docs.
+4. **A launcher**: one menu entry that lists `APPS/*.BIN` and runs the chosen one, so adding an app
+   means copying a file to the card - no reflashing.
+5. Optional later: a Lua (or MicroPython) runtime packaged as one native app, so apps can be scripts.
+
+## Milestones
+
+| # | Milestone | Proves |
+|---|---|---|
+| M0 | Research: the handler's calling convention (read a stock handler); free space for loader code in the MMI image (a code cave, or the slack between the 11.5 MiB image and its 16 MiB partition if the kernel loads by header size); the stock file-open/read, memory-alloc and "open window" functions | that M1 can be built |
+| M1 | **Hello, world from the main menu**: a patched menu row runs code that shows a window with text and returns on the right soft key | our code runs *inside* the stock OS, cooperatively |
+| M2 | Loader: the menu row loads `APPS/HELLO.BIN` from the card and runs it with API table v0 | apps live outside the firmware |
+| M3 | API table v1 + SDK v0: header, build script, 2-3 example apps (a clock, a note pad, a small game) | others can write apps |
+| M4 | Launcher listing the card's apps; app icons and names from the `.BIN` header | adding an app = copying a file |
+
+## Risks
+
+- **The MMI's cooperative model.** Stock apps are MMK windows driven by messages; an app that blocks
+  freezes the phone. The SDK has to make the message-loop style the default.
+- **Per-firmware addresses.** Handled by the table (above); a firmware update needs a new table.
+- **A crash in the MMI boot-loops the phone.** Download mode and block restore are the way back, as for
+  every MMI patch so far. Test from the menu, not at boot, so a bad app can't stop the phone booting.
+
+---
+
 ## Goals
 
 1. **Dumper:** lets any owner back up their phone safely, without needing to understand any of this.
