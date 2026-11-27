@@ -24,6 +24,8 @@ usage:
   python3 -I tools/nv_menu.py FTL_DUMP --show
   python3 -I tools/nv_menu.py FTL_DUMP --layout themes/X/menu.json --out DIR
   python3 -I tools/nv_menu.py FTL_DUMP --stock --out DIR          # stock menu (undo)
+  python3 -I tools/nv_menu.py FTL_DUMP --add 0x1c --out DIR       # the current menu plus one entry
+  python3 -I tools/nv_menu.py FTL_DUMP --remove 0x1c --out DIR    # the current menu minus one entry
 FTL_DUMP = raw pages (2112 bytes) of blocks 125..204, as read by flashtest/stepN1_read_nv.sh.
 """
 import json, os, struct, sys
@@ -246,9 +248,13 @@ def main():
     ap.add_argument("--show", action="store_true")
     ap.add_argument("--layout")
     ap.add_argument("--stock", action="store_true")
+    ap.add_argument("--add", type=lambda x: int(x, 0), metavar="ID",
+                    help="the current menu plus this entry (appended after the shown ones)")
+    ap.add_argument("--remove", type=lambda x: int(x, 0), metavar="ID", help="the current menu minus this entry")
     ap.add_argument("--out")
     a = ap.parse_args()
     v = Vsm(open(a.ftl, "rb").read())
+    current = None
     for iid, ln in ((MENU_CFG, MENU_CFG_LEN), (SAVED_ITEM, SAVED_LEN)):
         cur, n = v.item(iid, ln)
         blk, nxt = v.active_block(cur["vblk"])
@@ -256,10 +262,28 @@ def main():
               f"(vBlk {cur['vblk']} slot {cur['slot']} SN {cur['sn']}); active block {blk} (SN {v.blocks[blk]['sn']}), "
               f"next blank page {nxt}")
         print(f"   list: {ids_of(iid, cur['data'])}")
+        if iid == MENU_CFG:
+            current = ids_of(iid, cur["data"])		# what the phone shows now
     if a.show:
         return
     if a.stock:
         ids = STOCK
+    elif a.add is not None or a.remove is not None:
+        # start from what the phone shows now (item 0x2a8 of this fresh read), change one entry only
+        shown = [i for i in current if i not in STK_IDS]
+        stk = [i for i in current if i in STK_IDS]
+        if a.add is not None:
+            if a.add in shown:
+                raise SystemExit(f"menu id {a.add:#x} is already shown")
+            shown.append(a.add)
+        else:
+            if a.remove not in shown:
+                raise SystemExit(f"menu id {a.remove:#x} is not shown")
+            shown.remove(a.remove)
+        try:
+            ids = check_layout(shown + stk)
+        except ValueError as e:
+            raise SystemExit(str(e))
     else:
         try:
             ids = check_layout(json.load(open(a.layout))["slots"])

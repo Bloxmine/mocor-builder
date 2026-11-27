@@ -4,11 +4,15 @@
 #   ./stepN2_nv_menu.sh                     -> menu from the Wall-E theme's menu.json
 #   ./stepN2_nv_menu.sh --stock             -> stock menu (undo)
 #   ./stepN2_nv_menu.sh path/to/menu.json   -> any layout (Theme Studio writes themes/<name>/menu.json)
+#   ./stepN2_nv_menu.sh --add 0x1c          -> the current menu plus one entry (0x1c = Air Strike)
+#   ./stepN2_nv_menu.sh --remove 0x1c       -> the current menu minus that entry
 . "$(dirname "$0")/common.sh"
 DUMP="$FT/nv/ftl_now.bin"
 [ -f "$DUMP" ] || { echo "run ./stepN1_read_nv.sh first (and don't boot the phone in between)"; exit 1; }
 rm -rf "$FT/nv/out"
-if [ "$1" = "--stock" ]; then ARGS=(--stock); else ARGS=(--layout "${1:-$ROOT/themes/s40-wall-e-into-the-starry-night/menu.json}"); fi
+if [ "$1" = "--stock" ]; then ARGS=(--stock)
+elif [ "$1" = "--add" ] || [ "$1" = "--remove" ]; then ARGS=("$1" "$2")	# the current menu +/- one entry
+else ARGS=(--layout "${1:-$ROOT/themes/s40-wall-e-into-the-starry-night/menu.json}"); fi
 python3 -I "$ROOT/tools/nv_menu.py" "$DUMP" "${ARGS[@]}" --out "$FT/nv/out" || exit 1
 mapfile -t LINES < <(python3 -I -c "
 import json
