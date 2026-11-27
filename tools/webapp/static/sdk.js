@@ -291,7 +291,12 @@ async function renderApps(c) {
   // deep link: #view=apps&run=NAME starts a built app straight away
   const want = new URLSearchParams(location.hash.slice(1)).get("run");
   const auto = apps.find(a => a.name === want && a.built[".wasm"]);
-  if (auto) setTimeout(() => sim.start(auto).then(() => phone.focus()).catch(e => log(e.message, "bad")), 0);
+  // &keys=... presses those keys after the start (keyboard names as in KEYMAP: 0-9 * # and q = left softkey)
+  const keys = new URLSearchParams(location.hash.slice(1)).get("keys") || "";
+  if (auto) setTimeout(() => sim.start(auto).then(() => {
+    phone.focus();
+    [...keys].forEach((k, i) => setTimeout(() => { const c = KEYMAP[k]; if (c !== undefined) { sim.key(c, 0, c === 0x16 ? 0xe001 : 0); sim.key(c, 1); } }, 200 * (i + 1)));
+  }).catch(e => log(e.message, "bad")), 0);
   c.replaceChildren(head("controller", "Apps (SDK)"),
     el("p", { class: "lead" }, "Apps from sdk/apps. Build makes NAME.APP for the phone (copy it to E:\\APPS on the memory card) and a browser build that runs here, with the same C code against a JavaScript version of the API. Click the phone and use the keyboard: arrows, 0-9, * and #, Enter = centre key, Q = left softkey, Esc = Back."),
     el("div", { class: "body sdk-layout" },

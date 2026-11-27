@@ -1722,6 +1722,24 @@ User's wish: a calendar with tags, colours, list / week / day views (the stock o
   (0-5). `0x88309430(id, out)` = read event: copies the entry, then NV item `0x160001 + id` (0x10c bytes of
   content) to +0x34, then 0x202 more bytes - 0x344 in all. The "All schedules" window keeps `{u16 count;
   u16 ids[]}` (built by `0x8808608a`, filtered by date and repeat mode).
+- **Decoded from calprobe's dump** (user's test events "Test one" 28-11-2026 10:15 once, "Weekly two"
+  1-12 18:30 weekly, "Daily three" 30-11 09:00 daily → slots 10, 11, 12): +0 valid, +1 on, +4 u32 record
+  number (7, 8, 9), +8 type (4 = calendar; alarms 1, slots 50-52 types 5 / 2 / 3), +0xe u16 year, u8 month,
+  u8 day, u8 hour, u8 minute, +0x14 start date (y, m, d), +0x1a another date (meaning unclear), +0x1e end
+  date (2099-12-31 = forever), +0x24 u32 repeat (0 once, 1 daily, 2 weekly), +0x28 weekday mask (bit 0 =
+  Sunday; weekly on Tuesday = 0x04; default 0x3e), +0x2c 1, +0x30 900; content: +0x34 u16 title length,
+  +0x36 UTF-16 title; +0x130.. ringtone settings. The stock calendar stores only a title (no place or
+  description). Today's date: `TM_GetSysDate(&{u8 day, u8 month, u16 year, u8 weekday})`, kernel
+  `0x8116d032`, called from the MMI through the ARM veneer `0x880d7648` (29 callers). The stock calendar's
+  entry is `0x882ea078` (`MMK_CreateWin(0x8862ff94, 0)`; the menu row goes through `0x885616fe(6, entry)`,
+  apparently a privacy check). Add / change: `0x8830bf84` looks for a free slot in 10..0x1d (add),
+  `0x8830c096` works on one slot id 10..29; `0x88086746` counts the valid events.
+- `sdk/include/sdk_cal.h`: reads the events (slots 10-29, type 4), today's date, repeat rules, date maths,
+  opens the stock calendar. In the browser simulator: three sample events, today 2026-11-28.
+- `sdk/apps/calplus` - **Calendar+** (API v2): Agenda (4 weeks), Day, Week and Month views; tags with
+  colours (`EVTAGS.BIN` by slot, checked against the record number; optional `TAGS.TXT` "Name RRGGBB");
+  `#` opens the stock calendar to add / edit (reminders stay with the alarm service). Checked in the
+  simulator (screenshots of Agenda, Week, Month).
 - `sdk/apps/calprobe` (research): writes all 53 slots (`read_event` only for valid ones) to
   `E:\APPS\CALPROBE\DUMP.BIN` (53 x 0x348 bytes) so the layout can be decoded on the PC from events with
   known contents. The stock Calendar is menu id 0x20 (hidden on the user's phone; `stepN2_nv_menu.sh --add 0x20`).
