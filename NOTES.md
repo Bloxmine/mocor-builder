@@ -1020,6 +1020,26 @@ default.
 states (`DA_CLK_S` … `LOUT_HP_S`: DAC clock, DAC, mixer, anti-pop, line-out/speaker enable) and where
 the samples go.
 
+### The whole state machine, simulated (2026-11-27, `codecpath.py --machine`)
+
+`codecpath.py --machine OFF_S 0xc=1` ticks the real handlers with a playback request (`req+0x0c = 1`).
+Memory starts in its boot state (RO image, RW initializer, zero-init BSS), the walk's own stores
+persist between ticks, MMIO and the analog die are simulated from the values measured on hardware, and
+AON SET/CLR aliases are modelled. It runs `OFF → PWR (4 ticks) → SLP → DA → DA_CLK → DAC_LIN → MIX →
+HP_POP → LOUT_HP → MUTE → COMM_ON → ON_STOP` and settles, with no unresolved branch. Two outputs match
+hardware exactly: `0x40608c08 = 0x4316` (Codec power probe) and AON reg 0 `= 0xf417e500` (Audio gate
+probe). End state: AP block `+0x08 = 0x180`, `+0x0c = 0x80b0`; AON gate on; analog `0x700 = 0x3c00`,
+`0x718 = 0x5300`, `0x720 = 0x7240`, `0x72c = 0xff0f`, `0x73c = 0x0044`, `0x77c = 0x020d`, `0x838 = 0x13`.
+
+**But no output is enabled:** with only `req+0x0c` set, the playback states clear the output bits.
+The output devices are separate requests (`req+0x18`, `+0x1c`, `+0x20` - not yet identified). The
+loudspeaker goes through an **external amplifier**: `0x80a32780` is `[extpa][codec_pa_ctl] id, en` and
+calls `0x80a39c3a(en)`, which checks `0x80a3a008()` and then calls `0x80a38d24(0, en)` or
+`0x80a38c52(0x1f, en)` - probably a GPIO driver. Not yet read.
+
+**Parked** (2026-11-27): the project goal is an SDK for apps inside the stock OS (Route B), where apps
+use MOCOR's own audio API. Codec bring-up is only needed for a bare-metal OS (Route A).
+
 ### Next steps
 
 1. **Read, don't write: confirm the enable gate.** ⏳ Implemented in mocor recovery v0.4.1: Phone info
